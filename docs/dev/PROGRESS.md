@@ -49,6 +49,26 @@ actually executed, with where they ran.
 
 Not in Phase 1 (by plan): service integrations, migration, scheduler, deploy transactions with health checks and rollback, doctor, backup/restore, root backup, offline root, ledger. These commands print "not available in this development build yet".
 
+Phase 1 gate: CI green on Linux, macOS and Windows (run 46519158964) including race tests; OpenSSL, .NET (Windows chain engine and Linux), NSS and macOS relying-party tests run in CI (see `docs/compatibility/name-constraints.md`).
+
+## Phase 2 checklist
+
+- [x] `internal/ledger`: hash-chained compromise ledger; union merge; fails closed; refusal has no override
+- [x] `internal/migration`: read-only `Inspect`; `Adopt` with verified pre-migration snapshot, legacy-v1 config (v1 paths, modes, `certs` group, schedule, 40/7), adoption of the working certificate, config written last; blocked when the root key cannot be verified
+- [x] Output reconciliation compares PEM content, so OpenSSL-encoded v1 files are not rewritten (no needless restarts)
+- [x] `internal/deploy`: TLS health check against the local root and expected name; wait-for-new-certificate
+- [x] `internal/platform`: service control (systemctl / SysV service) with unit-name validation
+- [ ] Transactional deployment in the engine (snapshot, install, reload, health, commit or ledger-checked rollback, backoff)
+- [ ] Pi-hole FTL adapter (official `pihole-FTL --config`, restart, TLS ports from `webserver.port`)
+- [ ] Legacy Lighttpd adapter (v1 block, `lighttpd -tt`, restore on failure)
+- [ ] Technitium adapter (API over loopback, PFX, non-root user, directory drop-in, auto-reload with restart fallback)
+- [ ] CLI wiring: automatic adoption on first privileged run, `--configure`, `--uninstall`, `--rotate-pfx-pass`, `state.env` compatibility writes
+- [ ] Scheduler (systemd timer with time-sync ordering, cron fallback) for new installs; v1 schedule kept for migrated installs
+- [ ] `--doctor`, `--backup`/`--restore`, `--backup-root`, `--offline-root`/`--online-root`/`--renew-intermediate`, `--recover`/`--revoke`
+- [ ] Ledger head/count cross-check in state and backups (detects truncation of the newest entries)
+- [ ] CI integration workflow: real v1.1.2 install, then v1 `--update` path, Pi-hole v6 container, Technitium container, Lighttpd fixture, failure injection
+- [ ] Browser name-constraint matrix (Playwright Chromium/Firefox/WebKit; Chrome/Edge on Windows; Chrome/Safari on macOS) and manual device checklist
+
 ## Decisions log (beyond the ADRs)
 
 | Date | Decision | Reason |
@@ -67,7 +87,9 @@ Format: date, where (local Windows / CI run URL), what ran, result.
 - 2026-11-30, local Windows 11, OpenSSL 3.5.9 (Git for Windows): `LOCAL_HTTPS_TEST_OPENSSL=1 go test -run OpenSSL ./internal/pki/`, pass. Covers verification of the new chain by DNS, IPv4 and IPv6; `permitted subtree violation` for out-of-scope DNS, IPv4 and IPv6 leaves; a v1 installation reproduced with v1's commands (fingerprint equal, v1 leaf verifies, v1 PFX decodes, 2.0 leaf and Modern2023 PFX accepted by OpenSSL).
 - 2026-11-30, local: fuzzing (`FuzzNormalizeDNSName` 20 s, `FuzzLegacyEnv` 35 s total, `FuzzParse` 15 s). One finding (control characters in state.env values) was fixed.
 - 2026-11-30, local: `staticcheck` v0.8.2 clean for linux, darwin, freebsd and windows; `govulncheck` v1.10.0 "No vulnerabilities found"; `go vet` clean for all four OSes.
-- Unix-only tests (safe-dir rules, group-writable parent, mode checks) and race tests have not run yet; they run in CI.
+- 2026-11-30, CI run 46518834808 (https://github.com/luizbizzio/lh2/actions/runs/46518834808): Linux and macOS failed in `TestUnsafeDirectoriesRefused`. A test bug: `os.Chmod(…, 0o1777)` does not set the sticky bit in Go. Fixed by using `os.ModeSticky`; the product check was correct.
+- 2026-11-30, CI run 46519158964 (https://github.com/luizbizzio/lh2/actions/runs/46519158964): **all green**. gofmt, `go mod tidy`, vet, staticcheck, govulncheck, the no-openssl check; unit tests on ubuntu-latest, macos-latest and windows-latest; race tests on Linux and macOS; OpenSSL 3.5.5 relying-party tests on Linux; 10 cross-compile targets (linux amd64/arm64/armv7/armv6, windows amd64/arm64, darwin amd64/arm64, freebsd amd64/arm64).
+- 2026-11-30, CI run 46520896601 (https://github.com/luizbizzio/lh2/actions/runs/46520896601): all green. Relying parties with a control leaf: Windows chain engine and Linux .NET 10.0.15 report `HasNotPermittedNameConstraint`; macOS 26.7.2 Security framework and NSS libpkix reject out-of-scope leaves with generic errors while accepting the control; .NET `X509CertificateLoader` reads our PFX (2 certificates, 1 key) on Windows and Linux. Details: `docs/compatibility/name-constraints.md`.
 
 ## How to resume
 

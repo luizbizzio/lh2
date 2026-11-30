@@ -15,26 +15,37 @@ Important limits:
 ## Test design
 
 Each relying party gets the same fixture, generated at test time:
-- one in-scope leaf issued through the normal policy (`pi.hole`, `pihole`,
-  `192.168.1.10`, `fd00::10`);
-- three leaves signed directly with the intermediate key, **bypassing** the
-  policy: a public DNS name (`bank.example.com`), a public IPv4 address
-  (`8.8.8.8`) and a public IPv6 address (`2001:db8::1`).
+- `good`: an in-scope leaf issued through the normal policy (`pi.hole`,
+  `pihole`, `192.168.1.10`, `fd00::10`);
+- `ctrl`: a **control** leaf signed directly with the intermediate key,
+  bypassing the policy, with in-scope names (`pi.hole`, `192.168.1.10`);
+- `dns`, `ip4`, `ip6`: leaves built exactly like `ctrl` (same key, SKI,
+  CN rule, usages and validity) but naming a public DNS name
+  (`bank.example.com`), a public IPv4 address (`8.8.8.8`) or a public IPv6
+  address (`2001:db8::1`).
 
-Trust is passed per invocation. No system trust store is modified.
+When a client accepts `ctrl` and rejects `dns`/`ip4`/`ip6`, the names are the
+only difference, so the rejection is attributable to the name constraints
+even if the client reports a generic error. Trust is passed per invocation;
+no system trust store is modified.
 
 ## Results
 
-| Relying party | Platform / version | In-scope accepted | Out-of-scope rejected | Reported reason | Evidence |
+| Relying party | Platform / version | `good` and `ctrl` accepted | Out-of-scope rejected | Reported reason | Evidence |
 |---|---|---|---|---|---|
 | Go `crypto/x509` | Go 1.27.4, all OSes | yes | DNS, IPv4, IPv6 | `CANotAuthorizedForThisName` | `TestNameConstraintsEnforcedByGoVerifier`, CI |
 | OpenSSL `verify` | 3.5.9 (Windows, local), 3.5.5 (Ubuntu, CI) | yes | DNS, IPv4, IPv6 | `permitted subtree violation` | `TestOpenSSLEnforcesNameConstraints` |
-| Windows chain engine via .NET `X509Chain` (CustomRootTrust) | windows-latest runner, PowerShell 7.6.10, .NET 10.0.15 | yes | DNS, IPv4, IPv6 | `HasNotPermittedNameConstraint` | `TestDotNetRelyingParty`, CI run 46519958685 |
-| .NET `X509Chain` on Linux (OpenSSL backend) | ubuntu-latest runner, .NET 10.0.15 | yes | DNS, IPv4, IPv6 | `HasNotPermittedNameConstraint` | `TestDotNetRelyingParty`, CI run 46519958685 |
-| NSS `vfychain -pp` (libpkix) | ubuntu-latest runner | yes | rejected, but reason inconclusive | `SEC_ERROR_INVALID_ARGS`, not a name-constraint error | `TestNSSRelyingParty`; not counted as enforcement evidence |
-| macOS Security framework (`security verify-cert`) | macos-latest runner, macOS 26.7.2 | under investigation | under investigation | output mentions a Certificate Transparency (SCT) requirement for every case; being clarified | `TestMacOSSecurityRelyingParty` |
+| Windows chain engine via .NET `X509Chain` (CustomRootTrust) | windows-latest runner, PowerShell 7.6.10, .NET 10.0.15 | yes | DNS, IPv4, IPv6 | `HasNotPermittedNameConstraint` | `TestDotNetRelyingParty`, CI run 46520896601 |
+| .NET `X509Chain` on Linux (OpenSSL backend) | ubuntu-latest runner, .NET 10.0.15 | yes | DNS, IPv4, IPv6 | `HasNotPermittedNameConstraint` | `TestDotNetRelyingParty`, CI run 46520896601 |
+| macOS Security framework (`security verify-cert -p ssl`, explicit anchor) | macos-latest runner, macOS 26.7.2 | yes (exit 0, "certificate verification successful") | DNS, IPv4, IPv6 (exit 1) | generic `CSSMERR_TP_INVALID_CERTIFICATE`; attributable to the names because `ctrl` passes | `TestMacOSSecurityRelyingParty`, CI run 46520896601 |
+| NSS library verifier, `vfychain -pp` (libpkix) | ubuntu-latest runner | yes | DNS, IPv4, IPv6 | generic `SEC_ERROR_INVALID_ARGS` on the intermediate; attributable to the names because `ctrl` passes | `TestNSSRelyingParty`, CI run 46520896601 |
 | Chromium, Firefox, WebKit, Chrome, Edge, Safari | — | untested | untested | — | Phase 2 browser matrix |
 | iOS / iPadOS, Android | — | untested | untested | — | Phase 2 manual device checklist |
+
+Notes:
+- macOS prints "Certificate Transparency (CT) status: not verified" for every case, including the accepted ones. It is informational for a custom anchor and is not why the out-of-scope leaves fail: the control passes with the same note.
+- NSS's command-line verifier is not Firefox's verifier (Firefox uses mozilla::pkix). Firefox gets its own result in the browser matrix.
+- "Rejected" for macOS and NSS means rejection with a generic error, attributed by the control leaf. Only Go, OpenSSL and .NET name the constraint explicitly.
 
 ## Related compatibility checks
 
