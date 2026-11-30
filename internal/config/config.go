@@ -51,6 +51,10 @@ var (
 )
 
 const (
+	// DefaultRestartWindow matches the standard timer's nightly run
+	// (03:00-04:00 plus jitter, see the scheduler).
+	DefaultRestartWindow = "02:00-05:00"
+
 	DefaultMaxIPs = 20 // v1 LOCAL_HTTPS_SAN_MAX_IPS default
 	MaxMaxIPs     = 64
 
@@ -109,6 +113,11 @@ type Policy struct {
 	// RotateKey generates a new leaf key on every issuance (default true).
 	RotateKey  *bool  `json:"rotate_key,omitempty"`
 	PFXProfile string `json:"pfx_profile,omitempty"`
+	// RestartWindow ("HH:MM-HH:MM", local time) delays deployments that
+	// interrupt a service (a Pi-hole FTL restart stops DNS briefly) until the
+	// window, unless the deployed certificate is close to expiry. Empty means
+	// deploy immediately (v1 behaviour).
+	RestartWindow string `json:"restart_window,omitempty"`
 }
 
 // IssuerConfig selects how leaves are signed.
@@ -228,6 +237,7 @@ func NewStandard(domain string) *Config {
 			LeafValidity: Duration(30 * day), RenewBefore: Duration(10 * day),
 			CheckInterval: Duration(12 * time.Hour), Jitter: Duration(time.Hour),
 			RotateKey: &t, PFXProfile: string(formats.PFXModern2023),
+			RestartWindow: DefaultRestartWindow,
 		},
 		Issuer: IssuerConfig{
 			Mode: pki.ModeIntermediate, KeyType: string(pki.DefaultKeyType),
@@ -382,6 +392,11 @@ func (cfg *Config) validatePolicy() []error {
 	}
 	if _, err := formats.ParsePFXProfile(p.PFXProfile); err != nil {
 		add("policy.pfx_profile: %v", err)
+	}
+	if p.RestartWindow != "" {
+		if _, err := ParseWindow(p.RestartWindow); err != nil {
+			add("policy.restart_window: %v", err)
+		}
 	}
 	return errs
 }
@@ -559,4 +574,43 @@ func (cfg *Config) Save(path string, spec keystore.FileSpec) error {
 		return err
 	}
 	return keystore.WriteFileAtomic(path, b, spec)
+}
+
+// Window is a daily local-time interval; it may wrap past midnight.
+type Window struct{ start, end int } // minutes after midnight
+
+// ParseWindow parses "HH:MM-HH:MM".
+func ParseWindow(s string) (Window, error) {
+	a, b, ok := strings.Cut(strings.TrimSpace(s), "-")
+	if !ok {
+		return Window{}, fmt.Errorf("%q must look like 02:00-05:00", s)
+	}
+	parse := func(x string) (int, error) {
+		t, err := time.Parse("15:04", strings.TrimSpace(x))
+		if err != nil {
+			return 0, fmt.Errorf("%q is not a time like 02:00", x)
+		}
+		return t.Hour()*60 + t.Minute(), nil
+	}
+	st, err := parse(a)
+	if err != nil {
+		return Window{}, err
+	}
+	en, err := parse(b)
+	if err != nil {
+		return Window{}, err
+	}
+	if st == en {
+		return Window{}, fmt.Errorf("%q is empty", s)
+	}
+	return Window{st, en}, nil
+}
+
+// Contains reports whether t (in its own location) falls in the window.
+func (w Window) Contains(t time.Time) bool {
+	m := t.Hour()*60 + t.Minute()
+	if w.start < w.end {
+		return m >= w.start && m < w.end
+	}
+	return m >= w.start || m < w.end
 }

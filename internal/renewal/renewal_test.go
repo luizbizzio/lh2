@@ -139,7 +139,7 @@ func (f *fixture) run(t *testing.T, now time.Time, mod func(*Engine)) Result {
 func TestIssueThenIdempotent(t *testing.T) {
 	f := newFixture(t)
 	r := f.run(t, t0, nil)
-	if !r.Issued || len(r.ChangedOutputs) != 5 || !r.Reloaded {
+	if !r.Issued || len(r.ChangedOutputs) != 5 || len(r.Reports) != 1 || !r.Deployed {
 		t.Fatalf("first run: %+v", r)
 	}
 	cs := f.st.Certificates["web"]
@@ -152,7 +152,7 @@ func TestIssueThenIdempotent(t *testing.T) {
 
 	// Same day, nothing changed: no issuance, no file changes, no reload.
 	r2 := f.run(t, t0.Add(time.Hour), nil)
-	if r2.Issued || len(r2.ChangedOutputs) != 0 || r2.Reloaded {
+	if r2.Issued || len(r2.ChangedOutputs) != 0 || len(r2.Reports) != 0 {
 		t.Fatalf("second run must be a no-op: %+v", r2)
 	}
 	if len(f.runner.calls) != 1 {
@@ -234,7 +234,7 @@ func TestOutputDriftIsRepairedWithoutReissue(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := f.run(t, t0.Add(time.Hour), nil)
-	if r.Issued || len(r.ChangedOutputs) != 1 || !r.Reloaded {
+	if r.Issued || len(r.ChangedOutputs) != 1 || len(r.Reports) != 1 {
 		t.Fatalf("deleted output must be restored without reissuing: %+v", r)
 	}
 }

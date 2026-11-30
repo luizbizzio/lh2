@@ -195,3 +195,28 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestRestartWindow(t *testing.T) {
+	w, err := ParseWindow("02:00-05:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 1, h, m, 0, 0, time.UTC) }
+	if !w.Contains(at(3, 30)) || w.Contains(at(5, 0)) || w.Contains(at(1, 59)) {
+		t.Fatal("window bounds wrong")
+	}
+	wrap, _ := ParseWindow("23:00-01:30")
+	if !wrap.Contains(at(23, 30)) || !wrap.Contains(at(0, 10)) || wrap.Contains(at(2, 0)) {
+		t.Fatal("wrapping window wrong")
+	}
+	for _, bad := range []string{"3-5", "02:00", "25:00-01:00", "02:00-02:00"} {
+		if _, err := ParseWindow(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	c := NewStandard("pi.hole")
+	c.Policy.RestartWindow = "nope"
+	if c.Validate() == nil {
+		t.Fatal("invalid window must fail validation")
+	}
+}

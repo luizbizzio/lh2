@@ -204,3 +204,13 @@ func applySpec(path string, spec FileSpec) error {
 	}
 	return applyDACL(path, spec.WindowsReadSIDs, spec.WindowsIncludeCurrentUser, false)
 }
+
+// FileMeta returns the permission bits (informational on Windows) and -1
+// owners; Windows protection is restored through the output's ACL spec.
+func FileMeta(path string) (mode uint32, uid, gid int, err error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return 0, -1, -1, err
+	}
+	return uint32(fi.Mode().Perm()), -1, -1, nil
+}

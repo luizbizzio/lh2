@@ -40,6 +40,60 @@ type State struct {
 	Intermediate *CAState              `json:"intermediate,omitempty"`
 	Certificates map[string]*CertState `json:"certificates"`
 	Events       []Event               `json:"events,omitempty"`
+	// LedgerHead is the newest compromise-ledger entry this state has seen
+	// (ADR 0011); a ledger that no longer contains it was truncated.
+	LedgerHead *LedgerHead `json:"ledger_head,omitempty"`
+	// Journal records in-flight deployments per certificate so an
+	// interrupted run can finish or roll back (renewal.Engine).
+	Journal map[string]*Txn `json:"journal,omitempty"`
+	// Failures drives bounded exponential backoff per certificate.
+	Failures map[string]*Failure `json:"failures,omitempty"`
+}
+
+// Failure records consecutive failed attempts for one certificate.
+type Failure struct {
+	Count         int       `json:"count"`
+	LastError     string    `json:"last_error"`
+	LastAt        time.Time `json:"last_at"`
+	NextAttemptAt time.Time `json:"next_attempt_at"`
+}
+
+// LedgerHead mirrors ledger.Head without importing that package.
+type LedgerHead struct {
+	Count int    `json:"count"`
+	Hash  string `json:"hash"`
+}
+
+// Transaction phases.
+const (
+	// PhaseStaged: a candidate certificate exists; nothing was deployed.
+	PhaseStaged = "staged"
+	// PhaseInstalling: snapshots are complete and files are being replaced.
+	PhaseInstalling = "installing"
+	// PhaseApplying: files are in place; services are being reloaded.
+	PhaseApplying = "applying"
+)
+
+// Txn is one in-flight deployment.
+type Txn struct {
+	Phase       string                       `json:"phase"`
+	StartedAt   time.Time                    `json:"started_at"`
+	Candidate   *CertState                   `json:"candidate"`
+	SnapshotDir string                       `json:"snapshot_dir,omitempty"`
+	Files       []SnapshotFile               `json:"files,omitempty"`
+	Services    map[string]map[string]string `json:"services,omitempty"`
+	Reason      string                       `json:"reason,omitempty"`
+	DeferredAt  time.Time                    `json:"deferred_at,omitzero"`
+}
+
+// SnapshotFile records one output file saved before replacement.
+type SnapshotFile struct {
+	Path    string `json:"path"`
+	Existed bool   `json:"existed"`
+	Copy    string `json:"copy,omitempty"`
+	Mode    uint32 `json:"mode,omitempty"`
+	UID     int    `json:"uid"`
+	GID     int    `json:"gid"`
 }
 
 // CAState records the identity of a CA certificate.
@@ -52,29 +106,30 @@ type CAState struct {
 
 // CertState records the current certificate of one managed entry.
 type CertState struct {
-	Serial            string        `json:"serial"`
-	IssuerSerial      string        `json:"issuer_serial"`
-	NotBefore         time.Time     `json:"not_before"`
-	NotAfter          time.Time     `json:"not_after"`
-	DNSNames          []string      `json:"dns_names,omitempty"`
-	IPs               []string      `json:"ips,omitempty"`
-	CertSHA256        string        `json:"cert_sha256"`
-	KeySPKISHA256     string        `json:"key_spki_sha256"`
-	IssuedAt          time.Time     `json:"issued_at"`
-	LastDeploy        *DeployResult `json:"last_deploy,omitempty"`
-	ConsecutiveErrors int           `json:"consecutive_errors,omitempty"`
-	LastError         string        `json:"last_error,omitempty"`
-	NextAttemptAt     time.Time     `json:"next_attempt_at,omitzero"`
+	Serial        string        `json:"serial"`
+	IssuerSerial  string        `json:"issuer_serial"`
+	NotBefore     time.Time     `json:"not_before"`
+	NotAfter      time.Time     `json:"not_after"`
+	DNSNames      []string      `json:"dns_names,omitempty"`
+	IPs           []string      `json:"ips,omitempty"`
+	CertSHA256    string        `json:"cert_sha256"`
+	KeySPKISHA256 string        `json:"key_spki_sha256"`
+	IssuedAt      time.Time     `json:"issued_at"`
+	LastDeploy    *DeployResult `json:"last_deploy,omitempty"`
 }
 
 // DeployResult records the outcome of the last deployment.
 type DeployResult struct {
-	At                time.Time `json:"at"`
-	OK                bool      `json:"ok"`
-	Message           string    `json:"message,omitempty"`
-	ServedCertSHA256  string    `json:"served_cert_sha256,omitempty"`
-	HealthChecked     bool      `json:"health_checked"`
-	OutputFilesSHA256 []string  `json:"output_files_sha256,omitempty"`
+	At               time.Time `json:"at"`
+	OK               bool      `json:"ok"`
+	Message          string    `json:"message,omitempty"`
+	ServedCertSHA256 string    `json:"served_cert_sha256,omitempty"`
+	HealthChecked    bool      `json:"health_checked"`
+	// Interruption describes service downtime caused by the deployment
+	// (for example the measured DNS gap while Pi-hole FTL restarted).
+	Interruption      string   `json:"interruption,omitempty"`
+	RolledBack        bool     `json:"rolled_back,omitempty"`
+	OutputFilesSHA256 []string `json:"output_files_sha256,omitempty"`
 }
 
 // Event is one entry of the history shown by --status and --doctor.

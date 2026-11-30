@@ -132,3 +132,60 @@ func TestRecordValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncationDetected(t *testing.T) {
+	dir := t.TempDir()
+	s := Store{Path: filepath.Join(dir, "state", "ledger.json"), AnchorPath: filepath.Join(dir, "config", "ledger.head"), Spec: spec(), AnchorSpec: spec()}
+	for _, d := range []string{filepath.Dir(s.Path), filepath.Dir(s.AnchorPath)} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := New()
+	_ = l.Append(Record{Kind: KindLeafKey, SPKISHA256: h('a'), Reason: "first"}, at)
+	if _, err := s.Save(l); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.ReadFile(s.Path) // an "older backup" of the ledger with one entry
+	_ = l.Append(Record{Kind: KindRoot, CertSHA256: h('b'), Reason: "root compromised"}, at)
+	head, err := s.Save(l)
+	if err != nil || head.Count != 2 {
+		t.Fatalf("save: %v %+v", err, head)
+	}
+	if _, err := s.Load(head); err != nil {
+		t.Fatalf("intact ledger: %v", err)
+	}
+
+	// Restoring only the state directory from an older backup drops the
+	// newest entry. The chain is still valid, but the anchor catches it.
+	if err := os.WriteFile(s.Path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(s.Path); err != nil {
+		t.Fatalf("the shortened ledger is a valid chain on its own: %v", err)
+	}
+	if _, err := s.Load(Head{}); !errors.Is(err, ErrTampered) {
+		t.Fatalf("truncation must be detected through the anchor, got %v", err)
+	}
+	// Even without the anchor file, the head recorded in state catches it.
+	if err := os.Remove(s.AnchorPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(head); !errors.Is(err, ErrTampered) {
+		t.Fatalf("truncation must be detected through the state head, got %v", err)
+	}
+	// Deleting the ledger entirely is also caught.
+	if err := os.Remove(s.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(head); !errors.Is(err, ErrTampered) {
+		t.Fatalf("a missing ledger with a recorded head must fail closed, got %v", err)
+	}
+	// A rewritten entry with a consistent new chain differs from the head.
+	l2 := New()
+	_ = l2.Append(Record{Kind: KindLeafKey, SPKISHA256: h('a'), Reason: "first"}, at)
+	_ = l2.Append(Record{Kind: KindRoot, CertSHA256: h('c'), Reason: "different"}, at)
+	if err := l2.CheckHead(head); !errors.Is(err, ErrTampered) {
+		t.Fatal("a rewritten newest entry must not match the recorded head")
+	}
+}

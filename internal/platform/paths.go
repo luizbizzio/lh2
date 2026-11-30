@@ -30,6 +30,8 @@ type Paths struct {
 	StateFile      string
 	LockFile       string
 	SnapshotDir    string
+	LedgerFile     string // compromise ledger (ADR 0011)
+	LedgerAnchor   string // ledger head kept in the config directory
 	LegacyStateEnv string // v1 state.env (kept updated for compatibility)
 	InstallMarker  string // v1 "installed" marker
 
@@ -77,6 +79,8 @@ func build(configDir, stateDir, legacyCertDir, binary string) Paths {
 		StateFile:      filepath.Join(stateDir, "state.json"),
 		LockFile:       filepath.Join(stateDir, "lock"),
 		SnapshotDir:    filepath.Join(stateDir, "snapshots"),
+		LedgerFile:     filepath.Join(stateDir, "compromise-ledger.json"),
+		LedgerAnchor:   filepath.Join(configDir, "ledger.head"),
 		LegacyStateEnv: filepath.Join(stateDir, "state.env"),
 		InstallMarker:  filepath.Join(stateDir, "installed"),
 		LegacyCertDir:  legacyCertDir,

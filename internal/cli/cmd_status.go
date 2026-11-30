@@ -45,6 +45,11 @@ type certReport struct {
 	Due       bool      `json:"renewal_needed"`
 	Reasons   []string  `json:"reasons,omitempty"`
 	LastError string    `json:"last_error,omitempty"`
+	// LastDeploy is the time of the last successful deployment.
+	LastDeploy   time.Time `json:"last_deploy,omitzero"`
+	Interruption string    `json:"last_interruption,omitempty"`
+	// Pending describes a staged or deferred deployment.
+	Pending string `json:"pending,omitempty"`
 }
 
 type statusReport struct {
@@ -141,8 +146,21 @@ func (a *App) statusV2(r *statusReport, cfg *config.Config, now time.Time) {
 			cr.Outputs = append(cr.Outputs, string(o.Format)+":"+o.Path)
 		}
 		if cs := st.Certificates[c.ID]; cs != nil {
-			cr.Serial, cr.NotAfter, cr.DNSNames, cr.IPs, cr.LastError = cs.Serial, cs.NotAfter, cs.DNSNames, cs.IPs, cs.LastError
+			cr.Serial, cr.NotAfter, cr.DNSNames, cr.IPs = cs.Serial, cs.NotAfter, cs.DNSNames, cs.IPs
 			cr.DaysLeft = int(cs.NotAfter.Sub(now).Hours() / 24)
+			if ld := cs.LastDeploy; ld != nil {
+				cr.LastDeploy = ld.At
+				cr.Interruption = ld.Interruption
+			}
+		}
+		if f := st.Failures[c.ID]; f != nil {
+			cr.LastError = fmt.Sprintf("%s (attempt %d; next attempt after %s)", f.LastError, f.Count, f.NextAttemptAt.Format(time.RFC3339))
+		}
+		if txn := st.Journal[c.ID]; txn != nil {
+			cr.Pending = txn.Phase
+			if !txn.DeferredAt.IsZero() {
+				cr.Pending = "waiting for the restart window " + cfg.Policy.RestartWindow
+			}
 		}
 		if is != nil {
 			d := e.Decide(c, host)

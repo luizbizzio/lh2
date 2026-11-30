@@ -257,3 +257,16 @@ func applySpec(path string, spec FileSpec) error {
 	}
 	return nil
 }
+
+// FileMeta returns the permission bits and numeric owner of a file.
+func FileMeta(path string) (mode uint32, uid, gid int, err error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return 0, -1, -1, err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return uint32(fi.Mode().Perm()), -1, -1, nil
+	}
+	return uint32(fi.Mode().Perm()), int(st.Uid), int(st.Gid), nil
+}

@@ -254,3 +254,93 @@ func (l *Ledger) Check(spkiSHA256, certSHA256 string) error {
 	}
 	return nil
 }
+
+// Head identifies the newest entry. Recording it outside the ledger file
+// (an anchor file in the config directory and state.json) lets Load detect
+// a ledger that lost its newest entries, for example after restoring only
+// the state directory from an older backup. An attacker with root can
+// rewrite every copy; that case is outside what software can prevent
+// (threat model 3.5).
+type Head struct {
+	Count int    `json:"count"`
+	Hash  string `json:"hash"`
+}
+
+// Head returns the current head.
+func (l *Ledger) Head() Head {
+	if n := len(l.Entries); n > 0 {
+		return Head{Count: n, Hash: l.Entries[n-1].Hash}
+	}
+	return Head{}
+}
+
+// CheckHead verifies that the ledger still contains the entry h points to.
+func (l *Ledger) CheckHead(h Head) error {
+	if h.Count == 0 {
+		return nil
+	}
+	if len(l.Entries) < h.Count {
+		return fmt.Errorf("%w: it has %d entries but %d were recorded (truncated or replaced by an older copy)", ErrTampered, len(l.Entries), h.Count)
+	}
+	if l.Entries[h.Count-1].Hash != h.Hash {
+		return fmt.Errorf("%w: entry %d differs from the recorded head", ErrTampered, h.Count)
+	}
+	return nil
+}
+
+// Store keeps the ledger and its anchor file together.
+type Store struct {
+	Path       string
+	AnchorPath string
+	Spec       keystore.FileSpec
+	AnchorSpec keystore.FileSpec
+}
+
+func (s Store) readAnchor() (Head, error) {
+	b, err := keystore.ReadFileSafe(s.AnchorPath, 4096)
+	if errors.Is(err, os.ErrNotExist) {
+		return Head{}, nil
+	}
+	if err != nil {
+		return Head{}, fmt.Errorf("%w: anchor: %v", ErrTampered, err)
+	}
+	var h Head
+	if err := json.Unmarshal(b, &h); err != nil || h.Count < 0 || (h.Count > 0 && !isHex64(h.Hash)) {
+		return Head{}, fmt.Errorf("%w: anchor file is malformed", ErrTampered)
+	}
+	return h, nil
+}
+
+// Load reads the ledger and verifies it against the anchor file and the
+// head recorded in state (stateHead may be zero). The ledger must contain
+// the newest of the recorded heads, and the two heads must agree.
+func (s Store) Load(stateHead Head) (*Ledger, error) {
+	l, err := Load(s.Path)
+	if err != nil {
+		return nil, err
+	}
+	anchor, err := s.readAnchor()
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range []Head{anchor, stateHead} {
+		if err := l.CheckHead(h); err != nil {
+			return nil, err
+		}
+	}
+	return l, nil
+}
+
+// Save writes the ledger, then the anchor. If the process stops between
+// the two writes the anchor is merely behind, which Load accepts.
+func (s Store) Save(l *Ledger) (Head, error) {
+	if err := l.Save(s.Path, s.Spec); err != nil {
+		return Head{}, err
+	}
+	h := l.Head()
+	b, _ := json.Marshal(h)
+	if err := keystore.WriteFileAtomic(s.AnchorPath, append(b, '\n'), s.AnchorSpec); err != nil {
+		return Head{}, err
+	}
+	return h, nil
+}

@@ -154,8 +154,8 @@ func (a *App) renew(cfg *config.Config, only []string, force, dry bool) int {
 		for _, p := range r.ChangedOutputs {
 			a.ui.Verbose("  wrote %s", p)
 		}
-		if r.Reloaded {
-			a.ui.Info("%s: reload command ran", d.ID)
+		for _, rep := range r.Reports {
+			a.ui.Info("%s: %s", d.ID, rep)
 		}
 	}
 	if dry {

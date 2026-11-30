@@ -8,27 +8,25 @@ package renewal
 
 import (
 	"context"
-	"crypto"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
+	"strings"
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/buildinfo"
 	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/execx"
 	"github.com/luizbizzio/local-https/internal/formats"
 	"github.com/luizbizzio/local-https/internal/keystore"
+	"github.com/luizbizzio/local-https/internal/ledger"
 	"github.com/luizbizzio/local-https/internal/pki"
 	"github.com/luizbizzio/local-https/internal/platform"
-	"github.com/luizbizzio/local-https/internal/secret"
 	"github.com/luizbizzio/local-https/internal/state"
 )
 
@@ -37,6 +35,16 @@ var ErrClock = errors.New("the system clock looks wrong")
 
 // clockSlack tolerates small backwards adjustments (NTP steps).
 const clockSlack = 10 * time.Minute
+
+// urgentWithin: a deployed certificate this close to expiry is deployed
+// immediately, ignoring the restart window and any backoff.
+const urgentWithin = 48 * time.Hour
+
+// Backoff bounds for failed attempts.
+const (
+	backoffBase = 15 * time.Minute
+	backoffMax  = 12 * time.Hour
+)
 
 // CheckClock refuses issuance when the clock is earlier than the last
 // recorded run or than the binary's build time. Hosts without a real-time
@@ -58,7 +66,16 @@ type Logger interface {
 	Warn(msg string)
 }
 
-// Engine issues and reconciles certificates for one configuration.
+// Engine issues certificates and deploys them transactionally:
+//
+//	stage (new generation, journal "staged")
+//	-> snapshot changed files and service settings (journal "installing")
+//	-> write files (journal "applying") -> reload/restart services
+//	-> verify with a real TLS handshake -> commit, or roll back.
+//
+// The journal is saved at each step, so an interrupted run is finished or
+// rolled back by the next one. Material recorded in the compromise ledger
+// is never reused or restored.
 type Engine struct {
 	Paths  platform.Paths
 	Cfg    *config.Config
@@ -73,6 +90,15 @@ type Engine struct {
 	Runner   execx.Runner
 	Getenv   func(string) string
 	Log      Logger
+	// Services returns the consumers of a certificate. When nil, the
+	// certificate's reload command and health address are used.
+	Services func(c *config.Certificate) []deploy.Service
+	// Ledger is the loaded compromise ledger (nil means empty).
+	Ledger *ledger.Ledger
+	// Save persists state at transaction boundaries.
+	Save func() error
+	// Location is used for the restart window (default time.Local).
+	Location *time.Location
 
 	PrivateSpec keystore.FileSpec
 	PublicSpec  keystore.FileSpec
@@ -91,13 +117,56 @@ type Decision struct {
 
 // Result is the outcome for one certificate.
 type Result struct {
-	Decision       Decision
-	Issued         bool
-	Serial         string
-	NotAfter       time.Time
-	ChangedOutputs []string
-	Reloaded       bool
-	Err            error
+	Decision Decision
+	Issued   bool
+	Deployed bool
+	// Deferred: a disruptive deployment waits for the restart window.
+	Deferred bool
+	// Skipped explains why nothing was attempted (backoff, deferral).
+	Skipped          string
+	Serial           string
+	NotAfter         time.Time
+	ChangedOutputs   []string
+	Reports          []string
+	RolledBack       bool
+	RollbackVerified bool
+	// Recovered describes how an interrupted deployment was resolved.
+	Recovered string
+	Err       error
+}
+
+// crashPoint lets tests (and the crashtest build) stop a run abruptly at a
+// named step, leaving the journal exactly as a killed process would.
+var crashPoint func(point string) bool
+
+var errSimulatedCrash = errors.New("simulated crash")
+
+func (e *Engine) crash(point string) bool { return crashPoint != nil && crashPoint(point) }
+
+func (e *Engine) save() error {
+	if e.Save == nil {
+		return nil
+	}
+	return e.Save()
+}
+
+func (e *Engine) info(f string, a ...any) {
+	if e.Log != nil {
+		e.Log.Info(fmt.Sprintf(f, a...))
+	}
+}
+
+func (e *Engine) warn(f string, a ...any) {
+	if e.Log != nil {
+		e.Log.Warn(fmt.Sprintf(f, a...))
+	}
+}
+
+func (e *Engine) ledgerCheck(spki, cert string) error {
+	if e.Ledger == nil {
+		return nil
+	}
+	return e.Ledger.Check(spki, cert)
 }
 
 func (e *Engine) scope() *pki.Scope {
@@ -105,6 +174,23 @@ func (e *Engine) scope() *pki.Scope {
 		return e.Issuer.Scope
 	}
 	return nil
+}
+
+func (e *Engine) services(c *config.Certificate) []deploy.Service {
+	if e.Services != nil {
+		return e.Services(c)
+	}
+	if len(c.Reload) == 0 && c.Health == nil {
+		return nil
+	}
+	cs := deploy.CommandService{Runner: e.Runner, Argv: c.Reload}
+	if c.Health != nil {
+		cs.HealthAddr, cs.ServerName = c.Health.Address, c.Health.ServerName
+		if cs.ServerName == "" {
+			cs.ServerName = e.Cfg.Identity.Domain
+		}
+	}
+	return []deploy.Service{cs}
 }
 
 // Decide computes the desired SANs and whether c needs a new certificate.
@@ -122,8 +208,11 @@ func (e *Engine) Decide(c *config.Certificate, h Host) Decision {
 	if e.Force {
 		d.Due, d.Reasons = true, append(d.Reasons, "renewal forced")
 	}
+	if err := e.ledgerCheck(cur.KeySPKISHA256, cur.CertSHA256); err != nil {
+		d.Due, d.Reasons = true, append(d.Reasons, "the current certificate or key is recorded as compromised")
+	}
 	if !e.ReadOnly {
-		if _, _, err := e.loadMaster(c.ID, cur); err != nil {
+		if _, _, _, err := e.loadGeneration(c.ID, cur); err != nil {
 			d.Due, d.Reasons = true, append(d.Reasons, "stored certificate is missing or unreadable")
 		}
 	}
@@ -143,8 +232,8 @@ func (e *Engine) Decide(c *config.Certificate, h Host) Decision {
 	if e.Issuer != nil && cur.IssuerSerial != pki.SerialHex(e.Issuer.Cert.SerialNumber) {
 		d.Due, d.Reasons = true, append(d.Reasons, "issuing CA changed")
 	}
-	if cur.KeySPKISHA256 != "" && !e.ReadOnly {
-		if _, key, err := e.loadMaster(c.ID, cur); err == nil {
+	if !e.ReadOnly && cur.KeySPKISHA256 != "" {
+		if _, _, key, err := e.loadGeneration(c.ID, cur); err == nil {
 			if kt, _ := pki.KeyTypeOf(key.Public()); kt != d.Desired.KeyType {
 				d.Due, d.Reasons = true, append(d.Reasons, "key type changed to "+string(d.Desired.KeyType))
 			}
@@ -153,38 +242,29 @@ func (e *Engine) Decide(c *config.Certificate, h Host) Decision {
 	return d
 }
 
-// generation layout: <PrivateDir>/certs/<id>/<serial>/{key.pem,cert.pem,chain.pem}
-func (e *Engine) genDir(id, serial string) string {
-	return filepath.Join(e.Paths.CertDir(id), serial)
-}
-
-func (e *Engine) loadMaster(id string, cur *state.CertState) (*x509.Certificate, crypto.Signer, error) {
-	if cur == nil || cur.Serial == "" {
-		return nil, nil, os.ErrNotExist
-	}
-	dir := e.genDir(id, cur.Serial)
-	b, err := keystore.ReadFileSafe(filepath.Join(dir, "cert.pem"), keystore.MaxSecretFile)
-	if err != nil {
-		return nil, nil, err
-	}
-	leaf, err := formats.ParseCertificate(b)
-	if err != nil {
-		return nil, nil, err
-	}
-	key, err := (keystore.FileKey{Path: filepath.Join(dir, "key.pem")}).Signer()
-	if err != nil {
-		return nil, nil, err
-	}
-	if !pki.PublicKeysEqual(leaf.PublicKey, key.Public()) {
-		return nil, nil, errors.New("stored key does not match the stored certificate")
-	}
-	return leaf, key, nil
-}
-
 // Run processes every configured certificate (or only those in ids).
 func (e *Engine) Run(ctx context.Context, h Host, ids []string) ([]Result, error) {
-	if err := CheckClock(e.Now, e.State.LastRunAt, buildinfo.BuildTime()); err != nil {
-		return nil, err
+	if e.ReadOnly {
+		e.DryRun = true
+	}
+	if !e.DryRun {
+		if err := CheckClock(e.Now, e.State.LastRunAt, buildinfo.BuildTime()); err != nil {
+			return nil, err
+		}
+	}
+	if e.Issuer != nil {
+		if err := e.ledgerCheck("", pki.FingerprintHex(e.Issuer.Cert)); err != nil {
+			return nil, fmt.Errorf("the issuing CA is recorded as compromised; run local-https --recover: %w", err)
+		}
+		if err := e.ledgerCheck("", pki.FingerprintHex(e.Issuer.Root)); err != nil {
+			return nil, fmt.Errorf("the Root CA is recorded as compromised; run local-https --recover --root: %w", err)
+		}
+	}
+	if e.State.Journal == nil {
+		e.State.Journal = map[string]*state.Txn{}
+	}
+	if e.State.Failures == nil {
+		e.State.Failures = map[string]*state.Failure{}
 	}
 	var results []Result
 	for i := range e.Cfg.Certificates {
@@ -194,377 +274,538 @@ func (e *Engine) Run(ctx context.Context, h Host, ids []string) ([]Result, error
 		}
 		results = append(results, e.runOne(ctx, c, h))
 	}
-	if !e.DryRun && !e.ReadOnly {
+	if !e.DryRun {
 		e.State.LastRunAt = e.Now.UTC()
 	}
 	return results, nil
 }
 
+func (e *Engine) urgent(c *config.Certificate, cur *state.CertState) bool {
+	if cur == nil || !e.Now.Add(urgentWithin).Before(cur.NotAfter) {
+		return true
+	}
+	if e.ledgerCheck(cur.KeySPKISHA256, cur.CertSHA256) != nil {
+		return true
+	}
+	for _, o := range c.Outputs {
+		if _, err := os.Lstat(o.Path); err != nil {
+			return true // a consumer is already broken
+		}
+	}
+	return false
+}
+
+func (e *Engine) shouldDefer(services []deploy.Service, urgent bool) (bool, string) {
+	if e.Force || urgent || e.Cfg.Policy.RestartWindow == "" {
+		return false, ""
+	}
+	var disruptive []string
+	for _, s := range services {
+		if s.Disruptive() {
+			disruptive = append(disruptive, s.Name())
+		}
+	}
+	if len(disruptive) == 0 {
+		return false, ""
+	}
+	w, err := config.ParseWindow(e.Cfg.Policy.RestartWindow)
+	if err != nil {
+		return false, ""
+	}
+	loc := e.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	if w.Contains(e.Now.In(loc)) {
+		return false, ""
+	}
+	return true, fmt.Sprintf("restarting %s interrupts service; deployment waits for the restart window %s", strings.Join(disruptive, ", "), e.Cfg.Policy.RestartWindow)
+}
+
+func (e *Engine) recordFailure(c *config.Certificate, err error) {
+	f := e.State.Failures[c.ID]
+	if f == nil {
+		f = &state.Failure{}
+		e.State.Failures[c.ID] = f
+	}
+	f.Count++
+	f.LastError = err.Error()
+	f.LastAt = e.Now.UTC()
+	delay := backoffBase << (min(f.Count, 10) - 1)
+	if delay > backoffMax || delay <= 0 {
+		delay = backoffMax
+	}
+	f.NextAttemptAt = e.Now.Add(delay).UTC()
+	e.State.AddEvent(e.Now, "failed", c.ID, err.Error())
+}
+
+func (e *Engine) fail(c *config.Certificate, r *Result, err error) Result {
+	r.Err = err
+	e.recordFailure(c, err)
+	if serr := e.save(); serr != nil {
+		r.Err = errors.Join(err, serr)
+	}
+	return *r
+}
+
+func sameSerial(a, b *state.CertState) bool {
+	return a != nil && b != nil && a.Serial == b.Serial
+}
+
 func (e *Engine) runOne(ctx context.Context, c *config.Certificate, h Host) Result {
-	r := Result{Decision: e.Decide(c, h)}
+	r := Result{}
+	services := e.services(c)
 	cur := e.State.Certificates[c.ID]
-	if e.DryRun || e.ReadOnly {
+
+	// 1. Finish or roll back a deployment interrupted by a previous run.
+	if txn := e.State.Journal[c.ID]; txn != nil && !e.DryRun && (txn.Phase == state.PhaseInstalling || txn.Phase == state.PhaseApplying) {
+		r.Recovered = e.recoverTxn(ctx, c, txn, services, cur)
+		cur = e.State.Certificates[c.ID]
+	}
+
+	r.Decision = e.Decide(c, h)
+	if e.DryRun {
 		return r
 	}
-	if r.Decision.Due {
+	urgent := e.urgent(c, cur)
+	if f := e.State.Failures[c.ID]; f != nil && e.Now.Before(f.NextAttemptAt) && !e.Force && !urgent {
+		r.Skipped = fmt.Sprintf("previous attempt failed (%s); next attempt after %s", f.LastError, f.NextAttemptAt.Format(time.RFC3339))
+		return r
+	}
+
+	// 2. Choose the candidate: a staged one from a deferred run, a new
+	// issuance, or the current certificate (to repair drifted files).
+	cand := cur
+	txn := e.State.Journal[c.ID]
+	if txn != nil && txn.Phase == state.PhaseStaged {
+		if e.stagedUsable(c, txn.Candidate, r.Decision) {
+			cand = txn.Candidate
+		} else {
+			if !sameSerial(txn.Candidate, cur) {
+				e.dropGeneration(c.ID, txn.Candidate)
+			}
+			delete(e.State.Journal, c.ID)
+			txn = nil
+		}
+	}
+	if txn == nil && r.Decision.Due {
 		if e.Issuer == nil {
-			r.Err = errors.New("no issuer available")
-			return r
+			return e.fail(c, &r, errors.New("no issuer available"))
 		}
 		cs, err := e.issue(c, r.Decision.Desired, cur)
 		if err != nil {
-			r.Err = err
-			if cur != nil {
-				cur.ConsecutiveErrors++
-				cur.LastError = err.Error()
-			}
-			e.State.AddEvent(e.Now, "issue-failed", c.ID, err.Error())
-			return r
+			return e.fail(c, &r, err)
 		}
-		cur = cs
-		e.State.Certificates[c.ID] = cs
-		r.Issued = true
+		cand, r.Issued = cs, true
+		txn = &state.Txn{Phase: state.PhaseStaged, StartedAt: e.Now.UTC(), Candidate: cs, Reason: strings.Join(r.Decision.Reasons, "; ")}
+		e.State.Journal[c.ID] = txn
 		e.State.AddEvent(e.Now, "issued", c.ID, fmt.Sprintf("serial %s, expires %s", cs.Serial, cs.NotAfter.UTC().Format(time.RFC3339)))
-	}
-	if cur == nil {
-		return r
-	}
-	r.Serial, r.NotAfter = cur.Serial, cur.NotAfter
-	changed, err := e.reconcileOutputs(c, cur)
-	r.ChangedOutputs = changed
-	if err != nil {
-		r.Err = err
-		e.State.AddEvent(e.Now, "deploy-failed", c.ID, err.Error())
-		return r
-	}
-	if len(changed) > 0 && len(c.Reload) > 0 {
-		res, err := e.Runner.Run(ctx, c.Reload[0], c.Reload[1:]...)
-		if err != nil {
-			r.Err = fmt.Errorf("reload command failed (exit %d): %w", res.ExitCode, err)
-			e.State.AddEvent(e.Now, "reload-failed", c.ID, r.Err.Error())
+		if err := e.save(); err != nil {
+			return e.fail(c, &r, err)
+		}
+		if e.crash("after-stage") {
+			r.Err = errSimulatedCrash
 			return r
 		}
-		r.Reloaded = true
 	}
-	if r.Issued || len(changed) > 0 {
-		cur.LastDeploy = &state.DeployResult{At: e.Now.UTC(), OK: true, Message: fmt.Sprintf("%d file(s) updated", len(changed))}
+	if cand == nil {
+		return r
 	}
-	cur.ConsecutiveErrors, cur.LastError = 0, ""
-	if r.Issued {
-		e.pruneGenerations(c.ID, cur.Serial)
+	r.Serial, r.NotAfter = cand.Serial, cand.NotAfter
+
+	leaf, chain, key, err := e.loadGeneration(c.ID, cand)
+	if err != nil {
+		return e.fail(c, &r, fmt.Errorf("load certificate %s: %w", cand.Serial, err))
 	}
-	return r
+	plans, err := e.planOutputs(c, leaf, chain, key)
+	if err != nil {
+		return e.fail(c, &r, err)
+	}
+	var changed []outputPlan
+	for _, p := range plans {
+		if p.Changed {
+			changed = append(changed, p)
+		}
+	}
+	drift := false
+	for _, s := range services {
+		d, err := s.Drift(ctx)
+		if err != nil {
+			return e.fail(c, &r, fmt.Errorf("%s: %w", s.Name(), err))
+		}
+		drift = drift || d
+	}
+	isNew := !sameSerial(cand, cur)
+	if len(changed) == 0 && !drift {
+		for _, p := range plans {
+			if err := keystore.ApplySpec(p.Output.Path, p.Spec); err != nil {
+				return e.fail(c, &r, fmt.Errorf("%s: %w", p.Output.Path, err))
+			}
+		}
+		if isNew {
+			e.commit(c, cand, cur, txn, nil, &r)
+			return r
+		}
+		delete(e.State.Failures, c.ID)
+		return r
+	}
+
+	// 3. Disruptive deployments wait for the restart window unless urgent.
+	if deferIt, why := e.shouldDefer(services, urgent); deferIt {
+		r.Deferred, r.Skipped = true, why
+		if txn != nil && txn.DeferredAt.IsZero() {
+			txn.DeferredAt = e.Now.UTC()
+			e.State.AddEvent(e.Now, "deferred", c.ID, why)
+		}
+		if err := e.save(); err != nil {
+			r.Err = err
+		}
+		return r
+	}
+	return e.deploy(ctx, c, cand, cur, txn, services, plans, changed, leaf, &r)
 }
 
-func (e *Engine) issue(c *config.Certificate, d Desired, cur *state.CertState) (*state.CertState, error) {
-	var key crypto.Signer
-	if !e.Cfg.RotateKeyFor(c) && cur != nil {
-		if _, k, err := e.loadMaster(c.ID, cur); err == nil {
-			if kt, _ := pki.KeyTypeOf(k.Public()); kt == d.KeyType {
-				key = k
-			}
+// stagedUsable reports whether a deferred candidate can still be deployed
+// instead of issuing again (same names, not compromised, not near expiry).
+func (e *Engine) stagedUsable(c *config.Certificate, cand *state.CertState, d Decision) bool {
+	if cand == nil {
+		return false
+	}
+	if e.ledgerCheck(cand.KeySPKISHA256, cand.CertSHA256) != nil {
+		return false
+	}
+	if !e.Now.Before(cand.NotAfter.Add(-e.Cfg.Policy.RenewBefore.Std())) {
+		return false
+	}
+	if e.Issuer != nil && cand.IssuerSerial != pki.SerialHex(e.Issuer.Cert.SerialNumber) {
+		return false
+	}
+	var ips []netip.Addr
+	for _, s := range cand.IPs {
+		if a, err := netip.ParseAddr(s); err == nil {
+			ips = append(ips, a)
 		}
 	}
-	if key == nil {
-		var err error
-		if key, err = pki.GenerateKey(d.KeyType); err != nil {
-			return nil, err
+	if SANKey(cand.DNSNames, ips) != SANKey(d.Desired.DNS, d.Desired.IPs) {
+		return false
+	}
+	_, _, _, err := e.loadGeneration(c.ID, cand)
+	return err == nil
+}
+
+func (e *Engine) snapshotDir(c *config.Certificate) string {
+	return filepath.Join(e.Paths.SnapshotDir, e.Now.UTC().Format("20060102T150405.000Z")+"-"+c.ID)
+}
+
+func (e *Engine) deploy(ctx context.Context, c *config.Certificate, cand, cur *state.CertState, txn *state.Txn,
+	services []deploy.Service, plans, changed []outputPlan, leaf *x509.Certificate, r *Result) Result {
+	if txn == nil {
+		txn = &state.Txn{StartedAt: e.Now.UTC(), Candidate: cand, Reason: "deployed files or service settings drifted"}
+		e.State.Journal[c.ID] = txn
+	}
+	// Snapshot service settings, then the files about to change.
+	txn.Services = map[string]map[string]string{}
+	for _, s := range services {
+		snap, err := s.Snapshot(ctx)
+		if err != nil {
+			delete(e.State.Journal, c.ID)
+			return e.fail(c, r, fmt.Errorf("%s: snapshot: %w", s.Name(), err))
 		}
+		txn.Services[s.Name()] = snap
 	}
-	leaf, err := e.Issuer.IssueLeaf(key.Public(), pki.LeafRequest{
-		CommonName: d.CommonName, DNSNames: d.DNS, IPAddresses: d.IPs,
-		Now: e.Now, Validity: e.Cfg.Policy.LeafValidity.Std(),
-	})
-	if err != nil {
-		return nil, err
-	}
-	serial := pki.SerialHex(leaf.SerialNumber)
-	dir := e.genDir(c.ID, serial)
-	if err := keystore.EnsureDir(filepath.Dir(dir), e.DirSpec); err != nil {
-		return nil, err
+	dir := e.snapshotDir(c)
+	if err := keystore.EnsureDir(e.Paths.SnapshotDir, e.DirSpec); err != nil {
+		return e.fail(c, r, err)
 	}
 	if err := keystore.EnsureDir(dir, e.DirSpec); err != nil {
-		return nil, err
+		return e.fail(c, r, err)
 	}
-	if err := (keystore.FileKey{Path: filepath.Join(dir, "key.pem"), Spec: e.PrivateSpec}).Store(key); err != nil {
-		return nil, err
+	txn.SnapshotDir, txn.Files = dir, nil
+	for i, p := range changed {
+		sf := state.SnapshotFile{Path: p.Output.Path, UID: -1, GID: -1}
+		if b, err := keystore.ReadFileSafe(p.Output.Path, keystore.MaxSecretFile); err == nil {
+			sf.Existed = true
+			sf.Copy = fmt.Sprintf("%02d-%s", i, filepath.Base(p.Output.Path))
+			if err := keystore.WriteFileAtomic(filepath.Join(dir, sf.Copy), b, e.PrivateSpec); err != nil {
+				return e.fail(c, r, fmt.Errorf("snapshot %s: %w", p.Output.Path, err))
+			}
+			sf.Mode, sf.UID, sf.GID, _ = keystore.FileMeta(p.Output.Path)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return e.fail(c, r, fmt.Errorf("snapshot %s: %w", p.Output.Path, err))
+		}
+		txn.Files = append(txn.Files, sf)
 	}
-	if err := keystore.WriteFileAtomic(filepath.Join(dir, "cert.pem"), formats.EncodeCertificatesPEM(leaf), e.PublicSpec); err != nil {
-		return nil, err
+	txn.Phase = state.PhaseInstalling
+	if err := e.save(); err != nil {
+		return e.fail(c, r, err)
 	}
-	if err := keystore.WriteFileAtomic(filepath.Join(dir, "chain.pem"), formats.EncodeCertificatesPEM(e.Issuer.Served...), e.PublicSpec); err != nil {
-		return nil, err
+	if e.crash("after-snapshot") {
+		r.Err = errSimulatedCrash
+		return *r
 	}
-	spki, err := pki.SPKIHash(key.Public())
-	if err != nil {
-		return nil, err
-	}
-	cs := &state.CertState{
-		Serial: serial, IssuerSerial: pki.SerialHex(e.Issuer.Cert.SerialNumber),
-		NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter,
-		DNSNames: leaf.DNSNames, CertSHA256: pki.FingerprintHex(leaf), KeySPKISHA256: spki,
-		IssuedAt: e.Now.UTC(),
-	}
-	for _, ip := range leaf.IPAddresses {
-		if a, ok := netip.AddrFromSlice(ip); ok {
-			cs.IPs = append(cs.IPs, a.Unmap().String())
+
+	for i, p := range changed {
+		if err := keystore.WriteFileAtomic(p.Output.Path, p.Data, p.Spec); err != nil {
+			e.rollback(ctx, c, cand, cur, txn, services, fmt.Errorf("write %s: %w", p.Output.Path, err), r)
+			return *r
+		}
+		r.ChangedOutputs = append(r.ChangedOutputs, p.Output.Path)
+		if i == 0 && e.crash("mid-install") {
+			r.Err = errSimulatedCrash
+			return *r
 		}
 	}
-	return cs, nil
+	for _, p := range plans {
+		if !p.Changed {
+			if err := keystore.ApplySpec(p.Output.Path, p.Spec); err != nil {
+				e.rollback(ctx, c, cand, cur, txn, services, err, r)
+				return *r
+			}
+		}
+	}
+	txn.Phase = state.PhaseApplying
+	if err := e.save(); err != nil {
+		e.rollback(ctx, c, cand, cur, txn, services, err, r)
+		return *r
+	}
+	if e.crash("after-install") {
+		r.Err = errSimulatedCrash
+		return *r
+	}
+
+	var interruptions []string
+	for _, s := range services {
+		rep, err := s.Apply(ctx, len(changed) > 0)
+		if err != nil {
+			e.rollback(ctx, c, cand, cur, txn, services, fmt.Errorf("%s: %w", s.Name(), err), r)
+			return *r
+		}
+		if rep.Restarted || rep.Reloaded {
+			r.Reports = append(r.Reports, fmt.Sprintf("%s %s", s.Name(), map[bool]string{true: "restarted", false: "reloaded"}[rep.Restarted]))
+		}
+		if rep.Interruption != "" {
+			interruptions = append(interruptions, s.Name()+": "+rep.Interruption)
+		}
+	}
+	if e.crash("after-apply") {
+		r.Err = errSimulatedCrash
+		return *r
+	}
+	for _, s := range services {
+		if err := s.Verify(ctx, leaf, e.Issuer.Root); err != nil {
+			e.rollback(ctx, c, cand, cur, txn, services, fmt.Errorf("%s health check: %w", s.Name(), err), r)
+			return *r
+		}
+	}
+	e.commit(c, cand, cur, txn, interruptions, r)
+	return *r
 }
 
-// pruneGenerations keeps the current and the most recent previous
-// generation (for rollback) and removes older ones.
-func (e *Engine) pruneGenerations(id, current string) {
-	base := e.Paths.CertDir(id)
-	entries, err := os.ReadDir(base)
-	if err != nil {
+func (e *Engine) commit(c *config.Certificate, cand, cur *state.CertState, txn *state.Txn, interruptions []string, r *Result) {
+	cand.LastDeploy = &state.DeployResult{
+		At: e.Now.UTC(), OK: true, Message: fmt.Sprintf("%d file(s) updated", len(r.ChangedOutputs)),
+		HealthChecked: len(e.services(c)) > 0, Interruption: strings.Join(interruptions, "; "),
+	}
+	e.State.Certificates[c.ID] = cand
+	delete(e.State.Journal, c.ID)
+	delete(e.State.Failures, c.ID)
+	e.State.AddEvent(e.Now, "deployed", c.ID, fmt.Sprintf("serial %s; %s", cand.Serial, cand.LastDeploy.Message))
+	if err := e.save(); err != nil {
+		r.Err = err
 		return
 	}
-	type gen struct {
-		name string
-		mod  time.Time
+	r.Deployed = true
+	keep := []string{cand.Serial}
+	if cur != nil && cur.Serial != cand.Serial {
+		keep = append(keep, cur.Serial) // previous generation kept for one cycle
 	}
-	var gens []gen
-	for _, en := range entries {
-		if !en.IsDir() || en.Name() == current {
+	e.pruneGenerations(c.ID, keep...)
+	if txn != nil {
+		removeSnapshot(txn.SnapshotDir)
+	}
+}
+
+// snapshotCompromised reports whether any snapshotted PEM file holds a key
+// or certificate recorded in the ledger. PFX copies are covered by the
+// check of the previous certificate, whose key they contain.
+func (e *Engine) snapshotCompromised(txn *state.Txn) error {
+	for _, f := range txn.Files {
+		if !f.Existed {
 			continue
 		}
-		if fi, err := en.Info(); err == nil {
-			gens = append(gens, gen{en.Name(), fi.ModTime()})
-		}
-	}
-	sort.Slice(gens, func(i, j int) bool { return gens[i].mod.After(gens[j].mod) })
-	for i, g := range gens {
-		if i == 0 {
-			continue // previous generation kept for rollback
-		}
-		dir := filepath.Join(base, g.name)
-		for _, f := range []string{"key.pem", "cert.pem", "chain.pem"} {
-			_ = keystore.RemoveFile(filepath.Join(dir, f))
-		}
-		_ = os.Remove(dir)
-	}
-}
-
-// pfxPassword returns the PFX password for c, creating it if needed. v1's
-// LOCAL_HTTPS_PFX_PASSWORD / LOCAL_HTTPS_PFX_PASSWORD_FILE are honoured
-// when the password is first created (local-https.sh:1298-1312).
-func (e *Engine) pfxPassword(c *config.Certificate) (secret.Value, error) {
-	path := e.Paths.SecretFile(c.ID)
-	if c.Kind == config.KindLegacyV1 {
-		path = e.Paths.Legacy(platform.LegacyPFXPass)
-	}
-	b, err := keystore.ReadFileSafe(path, 4096)
-	if err == nil && len(b) > 0 {
-		v := secret.New(b)
-		secret.Wipe(b)
-		return v, nil
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return secret.Value{}, err
-	}
-	var v secret.Value
-	getenv := e.Getenv
-	if getenv == nil {
-		getenv = os.Getenv
-	}
-	if p := getenv("LOCAL_HTTPS_PFX_PASSWORD"); p != "" {
-		v = secret.FromString(p)
-	} else if f := getenv("LOCAL_HTTPS_PFX_PASSWORD_FILE"); f != "" {
-		fb, err := keystore.ReadFileSafe(f, 4096)
+		b, err := keystore.ReadFileSafe(filepath.Join(txn.SnapshotDir, f.Copy), keystore.MaxSecretFile)
 		if err != nil {
-			return secret.Value{}, fmt.Errorf("LOCAL_HTTPS_PFX_PASSWORD_FILE: %w", err)
+			continue
 		}
-		v = secret.New(fb)
-		secret.Wipe(fb)
-	} else if v, err = secret.Random(32); err != nil {
-		return secret.Value{}, err
-	}
-	if err := keystore.EnsureDir(filepath.Dir(path), e.DirSpec); err != nil {
-		return secret.Value{}, err
-	}
-	raw := v.Bytes()
-	defer secret.Wipe(raw)
-	if err := keystore.WriteFileAtomic(path, raw, e.PrivateSpec); err != nil {
-		return secret.Value{}, err
-	}
-	return v, nil
-}
-
-// reconcileOutputs renders every output from the current master copy and
-// writes only files whose content differs. It returns the changed paths.
-func (e *Engine) reconcileOutputs(c *config.Certificate, cur *state.CertState) ([]string, error) {
-	if len(c.Outputs) == 0 {
-		return nil, nil
-	}
-	leaf, key, err := e.loadMaster(c.ID, cur)
-	if err != nil {
-		return nil, fmt.Errorf("load stored certificate: %w", err)
-	}
-	chainPEM, err := keystore.ReadFileSafe(filepath.Join(e.genDir(c.ID, cur.Serial), "chain.pem"), keystore.MaxSecretFile)
-	if err != nil {
-		return nil, err
-	}
-	chain, err := formats.ParseCertificatesPEM(chainPEM)
-	if err != nil {
-		return nil, err
-	}
-	var changed []string
-	for _, o := range c.Outputs {
-		did, err := e.writeOutput(c, o, leaf, chain, key)
+		certs, key, err := formats.ParseBundle(b)
 		if err != nil {
-			return changed, fmt.Errorf("%s: %w", o.Path, err)
+			continue
 		}
-		if did {
-			changed = append(changed, o.Path)
-		}
-	}
-	return changed, nil
-}
-
-func (e *Engine) outputSpec(o config.Output) (keystore.FileSpec, error) {
-	mode := uint32(0o644)
-	if o.Format.HasPrivateKey() {
-		mode = 0o600
-	}
-	if o.Mode != "" {
-		m, err := config.ParseMode(o.Mode)
-		if err != nil {
-			return keystore.FileSpec{}, err
-		}
-		mode = m
-	}
-	uid, gid, err := platform.LookupIDs(o.Owner, o.Group)
-	if err != nil {
-		return keystore.FileSpec{}, err
-	}
-	spec := keystore.FileSpec{
-		Mode: os.FileMode(mode), UID: uid, GID: gid,
-		WindowsReadSIDs: o.WindowsReadSIDs, AllowGroupWritableParent: true,
-	}
-	if e.OutputSpecHook != nil {
-		e.OutputSpecHook(&spec)
-	}
-	return spec, nil
-}
-
-func (e *Engine) writeOutput(c *config.Certificate, o config.Output, leaf *x509.Certificate, chain []*x509.Certificate, key crypto.Signer) (bool, error) {
-	spec, err := e.outputSpec(o)
-	if err != nil {
-		return false, err
-	}
-	if _, err := os.Stat(filepath.Dir(o.Path)); err != nil {
-		return false, fmt.Errorf("output directory does not exist: %w", err)
-	}
-	existing, readErr := keystore.ReadFileSafe(o.Path, keystore.MaxSecretFile)
-	var data []byte
-	switch o.Format {
-	case config.FormatCert:
-		data = formats.EncodeCertificatesPEM(leaf)
-	case config.FormatChain:
-		data = formats.EncodeCertificatesPEM(chain...)
-	case config.FormatFullChain:
-		data = formats.FullChainPEM(leaf, chain)
-	case config.FormatDER:
-		data = leaf.Raw
-	case config.FormatKey:
-		data, err = formats.EncodePrivateKeyPEM(key)
-	case config.FormatBundle:
-		data, err = formats.BundlePEM(leaf, chain, key)
-	case config.FormatLegacyPEM:
-		data, err = formats.LegacyServerPEM(leaf, key)
-	case config.FormatPFX:
-		pass, perr := e.pfxPassword(c)
-		if perr != nil {
-			return false, perr
-		}
-		// PFX bytes differ on every encoding (random salts). Compare the
-		// contents instead so an unchanged certificate is not redeployed.
-		if readErr == nil {
-			if k, l, ch, derr := formats.DecodePFX(existing, pass); derr == nil && l.Equal(leaf) &&
-				pki.PublicKeysEqual(k.Public(), key.Public()) && sameChain(ch, chain) {
-				return false, applyMetadata(o.Path, spec)
+		for _, cert := range certs {
+			if err := e.ledgerCheck("", pki.FingerprintHex(cert)); err != nil {
+				return err
 			}
 		}
-		profile, _ := formats.ParsePFXProfile(e.Cfg.Policy.PFXProfile)
-		data, err = formats.EncodePFX(key, leaf, chain, pass, profile)
-		if err == nil {
-			// Validate before deploying: the file must decode to the same content.
-			if _, l, _, derr := formats.DecodePFX(data, pass); derr != nil || !l.Equal(leaf) {
-				return false, fmt.Errorf("generated PFX failed validation: %v", derr)
+		if key != nil {
+			spki, _ := pki.SPKIHash(key.Public())
+			if err := e.ledgerCheck(spki, ""); err != nil {
+				return err
 			}
 		}
-	default:
-		return false, fmt.Errorf("unsupported output format %q", o.Format)
 	}
-	if err != nil {
-		return false, err
-	}
-	if readErr == nil && (sha256.Sum256(existing) == sha256.Sum256(data) || sameContent(existing, o.Format, leaf, chain, key)) {
-		return false, applyMetadata(o.Path, spec)
-	}
-	if err := keystore.WriteFileAtomic(o.Path, data, spec); err != nil {
-		return false, err
-	}
-	return true, nil
+	return nil
 }
 
-// sameContent reports whether an existing PEM output already holds exactly
-// the wanted certificates and key, even if encoded differently (for example
-// a v1 key written by OpenSSL). Rewriting it would only cause a needless
-// service restart.
-func sameContent(existing []byte, f config.OutputFormat, leaf *x509.Certificate, chain []*x509.Certificate, key crypto.Signer) bool {
-	var wantCerts []*x509.Certificate
-	wantKey := false
-	switch f {
-	case config.FormatCert:
-		wantCerts = []*x509.Certificate{leaf}
-	case config.FormatChain:
-		wantCerts = chain
-	case config.FormatFullChain:
-		wantCerts = append([]*x509.Certificate{leaf}, chain...)
-	case config.FormatKey:
-		wantKey = true
-	case config.FormatBundle:
-		wantCerts, wantKey = append([]*x509.Certificate{leaf}, chain...), true
-	case config.FormatLegacyPEM:
-		wantCerts, wantKey = []*x509.Certificate{leaf}, true
-	default:
-		return false
-	}
-	certs, k, err := formats.ParseBundle(existing)
-	if err != nil || !sameChain(certs, wantCerts) {
-		return false
-	}
-	if wantKey {
-		return k != nil && pki.PublicKeysEqual(k.Public(), key.Public())
-	}
-	return k == nil
+// rollback restores the snapshot and service settings and verifies that
+// the previous certificate is served again. Material recorded as
+// compromised is never restored: the new files stay in place instead.
+func (e *Engine) rollback(ctx context.Context, c *config.Certificate, cand, cur *state.CertState, txn *state.Txn, services []deploy.Service, cause error, r *Result) {
+	e.rollbackWith(ctx, c, cand, cur, txn, services, cause, r, true)
 }
 
-func sameChain(a, b []*x509.Certificate) bool {
-	if len(a) != len(b) {
-		return false
+// rollbackWith implements rollback. countFailure is false when the cause
+// was an interruption (power loss, kill): that is not a fault of the
+// certificate or the service, so it must not delay the immediate retry.
+func (e *Engine) rollbackWith(ctx context.Context, c *config.Certificate, cand, cur *state.CertState, txn *state.Txn, services []deploy.Service, cause error, r *Result, countFailure bool) {
+	r.RolledBack = true
+	var blocked error
+	if cur != nil {
+		blocked = e.ledgerCheck(cur.KeySPKISHA256, cur.CertSHA256)
 	}
-	for i := range a {
-		if !a[i].Equal(b[i]) {
-			return false
+	if blocked == nil {
+		blocked = e.snapshotCompromised(txn)
+	}
+	if blocked != nil {
+		r.RolledBack = false
+		cand.LastDeploy = &state.DeployResult{At: e.Now.UTC(), OK: false, Message: "deployment failed: " + cause.Error()}
+		e.State.Certificates[c.ID] = cand
+		delete(e.State.Journal, c.ID)
+		removeSnapshot(txn.SnapshotDir)
+		err := fmt.Errorf("%v; the previous certificate is recorded as compromised, so it was NOT restored and the new files stay in place: %w", cause, blocked)
+		e.recordFailure(c, err)
+		r.Err = err
+		_ = e.save()
+		return
+	}
+
+	var errs []error
+	for _, f := range txn.Files {
+		if !f.Existed {
+			if err := keystore.RemoveFile(f.Path); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		b, err := keystore.ReadFileSafe(filepath.Join(txn.SnapshotDir, f.Copy), keystore.MaxSecretFile)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read snapshot of %s: %w", f.Path, err))
+			continue
+		}
+		spec := keystore.FileSpec{Mode: os.FileMode(f.Mode), UID: f.UID, GID: f.GID, AllowGroupWritableParent: true}
+		for _, o := range c.Outputs {
+			if o.Path == f.Path {
+				if os, err := e.outputSpec(o); err == nil {
+					spec.WindowsReadSIDs, spec.WindowsIncludeCurrentUser, spec.WindowsInherit = os.WindowsReadSIDs, os.WindowsIncludeCurrentUser, os.WindowsInherit
+				}
+			}
+		}
+		if err := keystore.WriteFileAtomic(f.Path, b, spec); err != nil {
+			errs = append(errs, fmt.Errorf("restore %s: %w", f.Path, err))
 		}
 	}
-	return true
-}
-
-// HashFile returns the hex SHA-256 of a file (used by status and doctor).
-func HashFile(path string) (string, error) {
-	b, err := keystore.ReadFileSafe(path, keystore.MaxSecretFile)
-	if err != nil {
-		return "", err
+	for i := len(services) - 1; i >= 0; i-- {
+		s := services[i]
+		if err := s.Restore(ctx, txn.Services[s.Name()]); err != nil {
+			errs = append(errs, fmt.Errorf("%s restore: %w", s.Name(), err))
+		}
 	}
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:]), nil
+	verified := len(errs) == 0
+	if cur != nil && verified {
+		if prevLeaf, _, _, err := e.loadGeneration(c.ID, cur); err == nil {
+			for _, s := range services {
+				if err := s.Verify(ctx, prevLeaf, e.Issuer.Root); err != nil {
+					verified = false
+					errs = append(errs, fmt.Errorf("%s still unhealthy after rollback: %w", s.Name(), err))
+				}
+			}
+		} else {
+			verified = false
+		}
+	}
+	r.RollbackVerified = verified && cur != nil
+	if !sameSerial(cand, cur) {
+		e.dropGeneration(c.ID, cand)
+	}
+	delete(e.State.Journal, c.ID)
+	removeSnapshot(txn.SnapshotDir)
+	health := "service health after rollback was verified"
+	if !r.RollbackVerified {
+		health = "service health after rollback could NOT be verified"
+	}
+	err := fmt.Errorf("deployment failed (%v); previous files and settings were restored; %s", cause, health)
+	if len(errs) > 0 {
+		err = fmt.Errorf("%w: %v", err, errors.Join(errs...))
+	}
+	if cur != nil {
+		cur.LastDeploy = &state.DeployResult{At: e.Now.UTC(), OK: r.RollbackVerified, RolledBack: true, Message: err.Error()}
+	}
+	if countFailure {
+		e.recordFailure(c, err)
+	} else {
+		e.State.AddEvent(e.Now, "rolled-back", c.ID, err.Error())
+	}
+	r.Err = err
+	if serr := e.save(); serr != nil {
+		r.Err = errors.Join(err, serr)
+	}
 }
 
-func applyMetadata(path string, spec keystore.FileSpec) error {
-	return keystore.ApplySpec(path, spec)
+// recoverTxn resolves a deployment interrupted after files started to
+// change: commit if the candidate is fully in place and healthy, otherwise
+// roll back from the journal's snapshot.
+func (e *Engine) recoverTxn(ctx context.Context, c *config.Certificate, txn *state.Txn, services []deploy.Service, cur *state.CertState) string {
+	var tmp Result
+	cand := txn.Candidate
+	leaf, chain, key, err := e.loadGeneration(c.ID, cand)
+	if err == nil {
+		plans, perr := e.planOutputs(c, leaf, chain, key)
+		inPlace := perr == nil
+		for _, p := range plans {
+			inPlace = inPlace && !p.Changed
+		}
+		healthy := inPlace && e.Issuer != nil
+		for _, s := range services {
+			if !healthy {
+				break
+			}
+			if drift, derr := s.Drift(ctx); derr != nil || drift {
+				healthy = false
+				break
+			}
+			if verr := s.Verify(ctx, leaf, e.Issuer.Root); verr != nil {
+				healthy = false
+			}
+		}
+		if healthy {
+			e.commit(c, cand, cur, txn, nil, &tmp)
+			e.info("%s: an interrupted deployment had completed; it was committed", c.ID)
+			return "an interrupted deployment had completed and was committed"
+		}
+	}
+	e.rollbackWith(ctx, c, cand, cur, txn, services, errors.New("the previous run was interrupted"), &tmp, false)
+	e.warn("%s: an interrupted deployment was rolled back: %v", c.ID, tmp.Err)
+	return "an interrupted deployment was rolled back"
+}
+
+func removeSnapshot(dir string) {
+	if dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err == nil {
+		for _, en := range entries {
+			_ = keystore.RemoveFile(filepath.Join(dir, en.Name()))
+		}
+	}
+	_ = os.Remove(dir)
 }
