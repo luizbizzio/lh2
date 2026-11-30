@@ -65,7 +65,16 @@ type Config struct {
 	Network      Network       `json:"network"`
 	Policy       Policy        `json:"policy"`
 	Issuer       IssuerConfig  `json:"issuer"`
+	Scheduler    Scheduler     `json:"scheduler"`
 	Certificates []Certificate `json:"certificates"`
+}
+
+// Scheduler records how periodic renewal is triggered.
+type Scheduler struct {
+	// Method is systemd, cron, launchd, task-scheduler or none ("" = not set up).
+	Method string `json:"method,omitempty"`
+	// Origin is "v1" when the v1 timer or cron line is kept unchanged.
+	Origin string `json:"origin,omitempty"`
 }
 
 // Identity describes the names this host is reached by.
@@ -124,6 +133,9 @@ type Certificate struct {
 	// RotateKey overrides Policy.RotateKey for this certificate only.
 	RotateKey *bool    `json:"rotate_key,omitempty"`
 	Outputs   []Output `json:"outputs,omitempty"`
+	// Services lists integrations that consume this certificate (used by
+	// the legacy-v1 entry, whose single key serves Pi-hole and Technitium).
+	Services []Kind `json:"services,omitempty"`
 	// Reload is an argv (no shell) run after files change.
 	Reload []string `json:"reload,omitempty"`
 	Health *Health  `json:"health,omitempty"`
@@ -334,6 +346,14 @@ func (cfg *Config) Validate() error {
 			add("issuer.scope_dns: %v", err)
 		}
 	}
+	switch cfg.Scheduler.Method {
+	case "", "systemd", "cron", "launchd", "task-scheduler", "none":
+	default:
+		add("unknown scheduler.method %q", cfg.Scheduler.Method)
+	}
+	if o := cfg.Scheduler.Origin; o != "" && o != "v1" && o != "local-https" {
+		add("unknown scheduler.origin %q", o)
+	}
 	errs = append(errs, cfg.validateCertificates()...)
 	return errors.Join(errs...)
 }
@@ -383,6 +403,11 @@ func (cfg *Config) validateCertificates() []error {
 		ids[c.ID] = true
 		if !c.Kind.valid() {
 			add("%s: unknown kind %q", where, c.Kind)
+		}
+		for _, svc := range c.Services {
+			if svc != KindPiholeFTL && svc != KindLighttpd && svc != KindTechnitium {
+				add("%s: unknown service %q", where, svc)
+			}
 		}
 		if !c.HostIdentity && len(c.DNSNames) == 0 && len(c.IPs) == 0 {
 			add("%s: needs host_identity or at least one DNS name or IP", where)

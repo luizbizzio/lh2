@@ -501,13 +501,46 @@ func (e *Engine) writeOutput(c *config.Certificate, o config.Output, leaf *x509.
 	if err != nil {
 		return false, err
 	}
-	if readErr == nil && sha256.Sum256(existing) == sha256.Sum256(data) {
+	if readErr == nil && (sha256.Sum256(existing) == sha256.Sum256(data) || sameContent(existing, o.Format, leaf, chain, key)) {
 		return false, applyMetadata(o.Path, spec)
 	}
 	if err := keystore.WriteFileAtomic(o.Path, data, spec); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// sameContent reports whether an existing PEM output already holds exactly
+// the wanted certificates and key, even if encoded differently (for example
+// a v1 key written by OpenSSL). Rewriting it would only cause a needless
+// service restart.
+func sameContent(existing []byte, f config.OutputFormat, leaf *x509.Certificate, chain []*x509.Certificate, key crypto.Signer) bool {
+	var wantCerts []*x509.Certificate
+	wantKey := false
+	switch f {
+	case config.FormatCert:
+		wantCerts = []*x509.Certificate{leaf}
+	case config.FormatChain:
+		wantCerts = chain
+	case config.FormatFullChain:
+		wantCerts = append([]*x509.Certificate{leaf}, chain...)
+	case config.FormatKey:
+		wantKey = true
+	case config.FormatBundle:
+		wantCerts, wantKey = append([]*x509.Certificate{leaf}, chain...), true
+	case config.FormatLegacyPEM:
+		wantCerts, wantKey = []*x509.Certificate{leaf}, true
+	default:
+		return false
+	}
+	certs, k, err := formats.ParseBundle(existing)
+	if err != nil || !sameChain(certs, wantCerts) {
+		return false
+	}
+	if wantKey {
+		return k != nil && pki.PublicKeysEqual(k.Public(), key.Public())
+	}
+	return k == nil
 }
 
 func sameChain(a, b []*x509.Certificate) bool {

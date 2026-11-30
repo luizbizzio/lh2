@@ -220,3 +220,42 @@ func BundlePEM(leaf *x509.Certificate, chain []*x509.Certificate, key crypto.Sig
 func FullChainPEM(leaf *x509.Certificate, chain []*x509.Certificate) []byte {
 	return EncodeCertificatesPEM(append([]*x509.Certificate{leaf}, chain...)...)
 }
+
+// ParseBundle splits a PEM file holding certificates and at most one
+// private key (server.pem, bundle.pem, key.pem). It is strict like the other
+// parsers: unknown block types and data outside blocks are errors.
+func ParseBundle(data []byte) ([]*x509.Certificate, crypto.Signer, error) {
+	blocks, err := pemBlocks(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	var certs []*x509.Certificate
+	var keyPEM []byte
+	for _, b := range blocks {
+		switch b.Type {
+		case BlockCertificate:
+			c, err := x509.ParseCertificate(b.Bytes)
+			if err != nil {
+				return nil, nil, err
+			}
+			certs = append(certs, c)
+		case BlockPrivateKey, BlockECPrivateKey, BlockRSAKey, blockECParameters:
+			if b.Type != blockECParameters && keyPEM != nil {
+				return nil, nil, errors.New("more than one private key in file")
+			}
+			keyPEM = append(keyPEM, pem.EncodeToMemory(b)...)
+		default:
+			return nil, nil, fmt.Errorf("unexpected PEM type %q", b.Type)
+		}
+	}
+	if len(certs) > MaxChainCertificates {
+		return nil, nil, errors.New("too many certificates")
+	}
+	var key crypto.Signer
+	if keyPEM != nil {
+		if key, err = ParsePrivateKeyPEM(keyPEM); err != nil {
+			return nil, nil, err
+		}
+	}
+	return certs, key, nil
+}

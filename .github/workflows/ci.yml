@@ -79,12 +79,29 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
-      - name: OpenSSL relying-party tests
+      # Independent relying parties. Trust is passed per invocation; nothing is
+      # installed into a system trust store.
+      - name: Relying-party tests (Linux: OpenSSL, NSS, .NET)
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          sudo apt-get install -y --no-install-recommends libnss3-tools >/dev/null
           openssl version
-          LOCAL_HTTPS_TEST_OPENSSL=1 go test -count=1 -run 'OpenSSL' ./...
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); [System.Environment]::Version.ToString()'
+          LOCAL_HTTPS_TEST_OPENSSL=1 LOCAL_HTTPS_TEST_NSS=1 LOCAL_HTTPS_TEST_DOTNET=1 \
+            go test -count=1 -v -run 'OpenSSL|NSS|DotNet' ./internal/pki/
+      - name: Relying-party tests (Windows chain engine via .NET)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); [System.Environment]::Version.ToString()'
+          LOCAL_HTTPS_TEST_DOTNET=1 go test -count=1 -v -run 'DotNet' ./internal/pki/
+      - name: Relying-party tests (macOS Security framework)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          sw_vers
+          LOCAL_HTTPS_TEST_MACOS_SECURITY=1 go test -count=1 -v -run 'MacOSSecurity' ./internal/pki/
 
   cross-compile:
     name: Cross-compile

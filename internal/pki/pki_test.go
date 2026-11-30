@@ -38,6 +38,11 @@ func mustPrefix(s string) netip.Prefix { return netip.MustParsePrefix(s) }
 
 func newHierarchy(t *testing.T, scope Scope) *hierarchy {
 	t.Helper()
+	return newHierarchyAt(t, scope, testNow)
+}
+
+func newHierarchyAt(t *testing.T, scope Scope, testNow time.Time) *hierarchy {
+	t.Helper()
 	h := &hierarchy{scope: scope}
 	var err error
 	if h.rootKey, err = GenerateKey(KeyECDSAP256); err != nil {
@@ -164,8 +169,14 @@ func TestPolicyRejectsOutOfScope(t *testing.T) {
 // policy, to prove relying parties enforce the intermediate's constraints.
 func rogueLeaf(t *testing.T, h *hierarchy, dns []string, ips []net.IP) *x509.Certificate {
 	t.Helper()
+	return rogueLeafAt(t, h, dns, ips, testNow)
+}
+
+func rogueLeafAt(t *testing.T, h *hierarchy, dns []string, ips []net.IP, testNow time.Time) *x509.Certificate {
+	t.Helper()
+	serial, _ := NewSerial()
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(4242),
+		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: "rogue"},
 		NotBefore:    testNow.Add(-time.Hour), NotAfter: testNow.Add(24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
