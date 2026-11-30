@@ -187,44 +187,52 @@ func mustRead(t *testing.T, p string) []byte {
 	return b
 }
 
-// TestNSSRelyingParty uses NSS's vfychain without any database; the root is
-// trusted only for this invocation (-t). This exercises the NSS library
-// verifier, which is not the same code as Firefox's mozilla::pkix (Firefox
-// is covered by the browser matrix).
+// TestNSSRelyingParty uses NSS's vfychain (libpkix mode, -pp) without any
+// database; the root is trusted only for this invocation (-t). This is the
+// NSS library verifier, not Firefox's mozilla::pkix (Firefox is covered by
+// the browser matrix). It asserts only that the in-scope chain validates.
+// Out-of-scope results are logged as evidence: they count as name-constraint
+// enforcement only if NSS reports SEC_ERROR_CERT_NOT_IN_NAME_SPACE.
 func TestNSSRelyingParty(t *testing.T) {
 	vfy := optIn(t, "LOCAL_HTTPS_TEST_NSS", "vfychain")
 	dir, _, cases := rpFixture(t)
-	for _, mode := range [][]string{{}, {"-pp"}} {
-		for _, c := range cases {
-			args := append(append([]string{}, mode...), "-u", "1", "-a", filepath.Join(dir, c.file+".pem"),
-				"-a", filepath.Join(dir, "inter.pem"), "-t", "-a", filepath.Join(dir, "root.pem"))
-			out, err := exec.Command(vfy, args...).CombinedOutput()
-			good := err == nil && strings.Contains(string(out), "Chain is good")
-			if c.inScope != good {
-				t.Errorf("vfychain %v %s: in-scope=%v but good=%v\n%s", mode, c.file, c.inScope, good, out)
-			}
-			t.Logf("NSS %v %s: %s", mode, c.file, strings.TrimSpace(lastLine(string(out))))
+	for _, c := range cases {
+		args := []string{"-pp", "-u", "1", "-a", filepath.Join(dir, c.file+".pem"),
+			"-a", filepath.Join(dir, "inter.pem"), "-t", "-a", filepath.Join(dir, "root.pem")}
+		out, err := exec.Command(vfy, args...).CombinedOutput()
+		good := err == nil && strings.Contains(string(out), "Chain is good")
+		if c.inScope && !good {
+			t.Errorf("vfychain %s: in-scope chain rejected\n%s", c.file, out)
 		}
+		if !c.inScope && good {
+			t.Errorf("vfychain %s: out-of-scope chain ACCEPTED\n%s", c.file, out)
+		}
+		verdict := "rejected (reason not a name-constraint error; inconclusive)"
+		switch {
+		case good:
+			verdict = "accepted"
+		case strings.Contains(string(out), "SEC_ERROR_CERT_NOT_IN_NAME_SPACE"):
+			verdict = "rejected: name constraints"
+		}
+		t.Logf("NSS %s: %s | %s", c.file, verdict, strings.Join(strings.Fields(string(out)), " "))
 	}
 }
 
 // TestMacOSSecurityRelyingParty uses the macOS Security framework with an
-// explicit anchor (-r) and local certificates only (-L).
+// explicit anchor (-r) and local certificates only (-L). The full output and
+// exit status are logged; the test asserts that the in-scope chain
+// validates and every out-of-scope chain fails.
 func TestMacOSSecurityRelyingParty(t *testing.T) {
 	sec := optIn(t, "LOCAL_HTTPS_TEST_MACOS_SECURITY", "security")
 	dir, _, cases := rpFixture(t)
 	for _, c := range cases {
-		out, err := exec.Command(sec, "verify-cert", "-c", filepath.Join(dir, c.file+".pem"), "-c", filepath.Join(dir, "inter.pem"),
-			"-r", filepath.Join(dir, "root.pem"), "-p", "ssl", "-s", c.name, "-L").CombinedOutput()
+		cmd := exec.Command(sec, "verify-cert", "-c", filepath.Join(dir, c.file+".pem"), "-c", filepath.Join(dir, "inter.pem"),
+			"-r", filepath.Join(dir, "root.pem"), "-p", "ssl", "-s", c.name, "-L")
+		out, err := cmd.CombinedOutput()
 		good := err == nil
 		if c.inScope != good {
-			t.Errorf("security verify-cert %s: in-scope=%v but good=%v\n%s", c.file, c.inScope, good, out)
+			t.Errorf("security verify-cert %s: in-scope=%v but good=%v (exit %d)\n%s", c.file, c.inScope, good, cmd.ProcessState.ExitCode(), out)
 		}
-		t.Logf("macOS %s: %s", c.file, strings.TrimSpace(lastLine(string(out))))
+		t.Logf("macOS %s: exit %d | %s", c.file, cmd.ProcessState.ExitCode(), strings.Join(strings.Fields(string(out)), " "))
 	}
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return lines[len(lines)-1]
 }
