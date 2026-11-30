@@ -32,7 +32,7 @@ func TestUnsafeDirectoriesRefused(t *testing.T) {
 	if err := os.Mkdir(sticky, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(sticky, 0o1777); err != nil {
+	if err := os.Chmod(sticky, 0o777|os.ModeSticky); err != nil {
 		t.Fatal(err)
 	}
 	inner := filepath.Join(sticky, "mine")
