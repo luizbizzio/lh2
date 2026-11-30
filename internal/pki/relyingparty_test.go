@@ -60,11 +60,14 @@ func rpFixture(t *testing.T) (dir string, h *hierarchy, cases []rpCase) {
 	write("root", h.root.Raw)
 	write("inter", h.inter.Raw)
 	write("good", good.Raw)
+	// Control: built exactly like the out-of-scope leaves (bypassing the
+	// policy) but with in-scope names. It must be accepted.
+	write("ctrl", rogueLeafAt(t, h, []string{"pi.hole"}, []net.IP{net.ParseIP("192.168.1.10")}, now).Raw)
 	write("dns", rogueLeafAt(t, h, []string{"bank.example.com"}, nil, now).Raw)
 	write("ip4", rogueLeafAt(t, h, nil, []net.IP{net.ParseIP("8.8.8.8")}, now).Raw)
 	write("ip6", rogueLeafAt(t, h, nil, []net.IP{net.ParseIP("2001:db8::1")}, now).Raw)
 	cases = []rpCase{
-		{"good", "pi.hole", true}, {"dns", "bank.example.com", false},
+		{"good", "pi.hole", true}, {"ctrl", "pi.hole", true}, {"dns", "bank.example.com", false},
 		{"ip4", "8.8.8.8", false}, {"ip6", "2001:db8::1", false},
 	}
 	return dir, h, cases
@@ -96,7 +99,7 @@ $ErrorActionPreference = 'Stop'
 $ns = 'System.Security.Cryptography.X509Certificates'
 function Load($n) { New-Object "$ns.X509Certificate2" -ArgumentList (Join-Path $Dir "$n.der") }
 $root = Load 'root'; $inter = Load 'inter'
-foreach ($n in 'good','dns','ip4','ip6') {
+foreach ($n in 'good','ctrl','dns','ip4','ip6') {
   $chain = New-Object "$ns.X509Chain"
   $chain.ChainPolicy.TrustMode = [System.Security.Cryptography.X509Certificates.X509ChainTrustMode]::CustomRootTrust
   [void]$chain.ChainPolicy.CustomTrustStore.Add($root)

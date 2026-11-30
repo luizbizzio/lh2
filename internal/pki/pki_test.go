@@ -174,13 +174,23 @@ func rogueLeaf(t *testing.T, h *hierarchy, dns []string, ips []net.IP) *x509.Cer
 
 func rogueLeafAt(t *testing.T, h *hierarchy, dns []string, ips []net.IP, testNow time.Time) *x509.Certificate {
 	t.Helper()
+	// Identical to a policy-issued leaf (SKI, CN = first SAN, KU/EKU,
+	// validity) except for the names, so a relying party's rejection can be
+	// attributed to the names alone.
 	serial, _ := NewSerial()
+	ski, _ := SubjectKeyID(h.leafKey.Public())
+	cn := ""
+	if len(dns) > 0 {
+		cn = dns[0]
+	} else if len(ips) > 0 {
+		cn = ips[0].String()
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "rogue"},
-		NotBefore:    testNow.Add(-time.Hour), NotAfter: testNow.Add(24 * time.Hour),
+		Subject:      pkix.Name{CommonName: cn},
+		NotBefore:    testNow.Add(-Backdate), NotAfter: testNow.Add(24 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true, DNSNames: dns, IPAddresses: ips,
+		BasicConstraintsValid: true, DNSNames: dns, IPAddresses: ips, SubjectKeyId: ski,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, h.inter, h.leafKey.Public(), h.interKey)
 	if err != nil {
