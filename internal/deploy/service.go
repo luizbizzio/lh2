@@ -48,6 +48,8 @@ type Report struct {
 	Restarted bool
 	// Interruption is a human description of measured downtime, if any.
 	Interruption string
+	// Warning is shown to the user without failing the deployment.
+	Warning string
 }
 
 // CommandService runs a user-configured reload command (argv, no shell) and
