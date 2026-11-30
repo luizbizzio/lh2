@@ -1,0 +1,26 @@
+# Build output
+/dist/
+/bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local tooling
+/.vscode/
+/.idea/
+.DS_Store
+Thumbs.db
+
+# Never commit real key material or secrets. Test fixtures that are
+# deliberately public live under testdata/ and are explicitly named.
+*.key
+!**/testdata/**/*.key
+.pfx-pass
+*.env
+!**/testdata/**/*.env
+
+# Website build artifacts (the WASM module is built in CI and locally)
+/website/assets/connect.wasm
+/website/assets/wasm_exec.js
+node_modules/

@@ -1,0 +1,16 @@
+# Normalize line endings. Shell scripts, Go sources and fixtures must stay LF
+# on every platform; Windows checkouts with core.autocrlf=true would
+# otherwise break install.sh and byte-exact test fixtures.
+* text=auto eol=lf
+
+*.ps1 text eol=lf
+*.sh text eol=lf
+
+# Binary fixtures and assets.
+*.der binary
+*.pfx binary
+*.p12 binary
+*.png binary
+*.ico binary
+*.wasm binary
+*.age binary
