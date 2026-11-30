@@ -190,3 +190,17 @@ func ensureDir(dir string, spec DirSpec) error {
 	}
 	return applyDACL(abs, spec.WindowsReadSIDs, spec.WindowsIncludeCurrentUser, true)
 }
+
+func applySpec(path string, spec FileSpec) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if isReparse(fi) || !fi.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s is not a regular file", ErrUnsafePath, path)
+	}
+	if spec.WindowsInherit {
+		return nil
+	}
+	return applyDACL(path, spec.WindowsReadSIDs, spec.WindowsIncludeCurrentUser, false)
+}

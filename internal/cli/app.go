@@ -1,0 +1,305 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2024-2026 Luiz Bizzio
+
+// Package cli implements the local-https command line. It keeps v1's flag
+// style (the first argument selects the command, e.g. --renew) and adds
+// subcommand aliases (local-https renew). Exit codes: 0 success, 1 error,
+// 2 usage error (new commands only), 10 renewal needed (--check, as in v1).
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/luizbizzio/local-https/internal/buildinfo"
+	"github.com/luizbizzio/local-https/internal/execx"
+	"github.com/luizbizzio/local-https/internal/keystore"
+	"github.com/luizbizzio/local-https/internal/platform"
+)
+
+// Exit codes.
+const (
+	ExitOK           = 0
+	ExitError        = 1
+	ExitUsage        = 2
+	ExitRenewalDue   = 10 // v1 --check (local-https.sh:2297-2313)
+	ExitNotAvailable = 2
+)
+
+// App holds the process environment so commands are testable.
+type App struct {
+	Stdout     io.Writer
+	Stderr     io.Writer
+	Stdin      io.Reader
+	Getenv     func(string) string
+	Paths      platform.Paths
+	Now        func() time.Time
+	Runner     execx.Runner
+	Privileged func() bool
+	// StdinTTY and StdoutTTY report whether the streams are terminals.
+	StdinTTY, StdoutTTY bool
+	// Hostname and Discover are injectable for tests.
+	Hostname func() string
+
+	// File protections (tests relax Windows ACLs).
+	PrivateSpec keystore.FileSpec
+	PublicSpec  keystore.FileSpec
+	DirSpec     keystore.DirSpec
+	OpenDirSpec keystore.DirSpec
+	// OutputSpecHook adjusts output file protections (tests only).
+	OutputSpecHook func(*keystore.FileSpec)
+
+	ui *ui
+}
+
+func truthy(s string) bool {
+	switch s {
+	case "1", "true", "TRUE", "yes", "YES":
+		return true
+	}
+	return false
+}
+
+// opts is the parsed option list of one command.
+type opts struct {
+	values  map[string][]string
+	flags   map[string]bool
+	unknown []string
+	args    []string
+}
+
+func (o *opts) has(name string) bool     { return o.flags[name] }
+func (o *opts) all(name string) []string { return o.values[name] }
+func (o *opts) value(name string) string {
+	v := o.values[name]
+	if len(v) == 0 {
+		return ""
+	}
+	return v[len(v)-1]
+}
+
+// spec lists the options a command accepts: flags take no value, values do.
+type spec struct {
+	flags  []string
+	values []string
+	// lenient ignores unknown options (v1 behaviour for its own commands,
+	// local-https.sh:2563, 2587, 2630, 2643).
+	lenient bool
+	// positional is the number of positional arguments allowed.
+	positional int
+}
+
+var globalFlags = []string{"--json", "--no-color", "--verbose", "--yes", "--dry-run"}
+
+func parseOpts(args []string, sp spec) (*opts, error) {
+	o := &opts{values: map[string][]string{}, flags: map[string]bool{}}
+	isFlag := func(n string) bool {
+		for _, f := range append(sp.flags, globalFlags...) {
+			if f == n {
+				return true
+			}
+		}
+		return false
+	}
+	isValue := func(n string) bool {
+		for _, v := range sp.values {
+			if v == n {
+				return true
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, val, hasEq := strings.Cut(a, "=")
+		switch {
+		case isFlag(name) && !hasEq:
+			o.flags[name] = true
+		case isValue(name):
+			if !hasEq {
+				// v1: "Missing value for --domain" when absent or another flag.
+				if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
+					return nil, fmt.Errorf("missing value for %s. Use: %s <value>", name, name)
+				}
+				i++
+				val = args[i]
+			} else if val == "" {
+				return nil, fmt.Errorf("missing value for %s. Use: %s <value>", name, name)
+			}
+			o.values[name] = append(o.values[name], val)
+		case !strings.HasPrefix(a, "-") && len(o.args) < sp.positional:
+			o.args = append(o.args, a)
+		default:
+			if !sp.lenient {
+				return nil, fmt.Errorf("unknown option %q", a)
+			}
+			o.unknown = append(o.unknown, a)
+		}
+	}
+	return o, nil
+}
+
+// command is one CLI command.
+type command struct {
+	names []string // first is canonical (v1 style), others are aliases
+	help  string
+	usage string
+	spec  spec
+	run   func(a *App, o *opts) int
+	// phase is set for commands not available in this development build.
+	phase string
+	// hidden commands are not listed in --help.
+	hidden bool
+}
+
+func (a *App) commands() []command {
+	return []command{
+		{names: []string{"--help", "-h", "help"}, help: "Show this help", run: (*App).cmdHelp},
+		{names: []string{"--version", "--v", "-V", "version"}, help: "Print the installed version", run: (*App).cmdVersion},
+		{names: []string{"--install", "install"}, usage: "[--domain <name>] [--yes] [--dry-run]", help: "Create the private CA and configuration on this host",
+			spec: spec{values: []string{"--domain"}, lenient: true}, run: (*App).cmdInstall},
+		{names: []string{"--renew", "renew"}, usage: "[--force-renew] [--domain <name>] [--only <id>] [--dry-run]", help: "Renew certificates that are due and repair deployed files",
+			spec: spec{flags: []string{"--force-renew"}, values: []string{"--domain", "--only"}, lenient: true}, run: (*App).cmdRenew},
+		{names: []string{"--check", "check"}, help: "Exit 10 if a renewal is needed, 0 otherwise", spec: spec{lenient: true}, run: (*App).cmdCheck},
+		{names: []string{"--status", "status"}, help: "Show version, CA, certificates and last run", spec: spec{lenient: true}, run: (*App).cmdStatus},
+		{names: []string{"--list", "list"}, help: "List managed certificates", run: (*App).cmdList},
+		{names: []string{"--add-cert", "add-cert"}, usage: "<id> [--name <dns>]... [--ip <addr>]... [--out <format>:<path>]... [--owner <user>] [--group <group>] [--mode <octal>] [--reload <command>] [--key-type <type>] [--no-host-identity] [--no-key-rotation]",
+			help: "Add a certificate for a service and issue it",
+			spec: spec{positional: 1, flags: []string{"--no-host-identity", "--no-key-rotation"}, values: []string{"--name", "--ip", "--out", "--owner", "--group", "--mode", "--reload", "--key-type", "--health"}},
+			run:  (*App).cmdAddCert},
+		{names: []string{"--remove-cert", "remove-cert"}, usage: "<id>", help: "Stop managing a certificate (files are kept)", spec: spec{positional: 1}, run: (*App).cmdRemoveCert},
+		{names: []string{"--print-ca", "print-ca"}, help: "Print the Root CA certificate (PEM)", spec: spec{lenient: true}, run: (*App).cmdPrintCA},
+		{names: []string{"--export-ca", "export-ca"}, usage: "[--out <file>] [--der]", help: "Export only the public Root CA certificate",
+			spec: spec{flags: []string{"--der"}, values: []string{"--out"}}, run: (*App).cmdExportCA},
+		{names: []string{"--fingerprint", "fingerprint"}, help: "Print the Root CA SHA-256 fingerprint", run: (*App).cmdFingerprint},
+		{names: []string{"--print-pfx-pass", "print-pfx-pass"}, usage: "[--target <id>]", help: "Print a PFX password (root only)",
+			spec: spec{values: []string{"--target"}, lenient: true}, run: (*App).cmdPrintPFXPass},
+
+		{names: []string{"--configure", "configure"}, help: "Re-detect services and reapply deployment", phase: "Phase 2"},
+		{names: []string{"--uninstall", "uninstall"}, help: "Remove the program (keeps keys unless --purge-certs)", phase: "Phase 2"},
+		{names: []string{"--rotate-pfx-pass", "rotate-pfx-pass"}, help: "Rotate the PFX password and redeploy", phase: "Phase 2"},
+		{names: []string{"--doctor", "doctor"}, help: "Diagnose certificates, permissions and services", phase: "Phase 2"},
+		{names: []string{"--backup", "backup"}, help: "Write an encrypted backup", phase: "Phase 2"},
+		{names: []string{"--restore", "restore"}, help: "Restore an encrypted backup", phase: "Phase 2"},
+		{names: []string{"--backup-root", "backup-root"}, help: "Write an encrypted Root CA key backup", phase: "Phase 2"},
+		{names: []string{"--offline-root", "offline-root"}, help: "Move the Root CA key off this host (guided)", phase: "Phase 2"},
+		{names: []string{"--recover", "recover"}, help: "Replace compromised keys and certificates", phase: "Phase 2"},
+		{names: []string{"--update", "update"}, help: "Install a newer signed release", phase: "Phase 3"},
+		{names: []string{"--connect", "connect"}, help: "Print a /connect link to transfer the public Root CA", phase: "Phase 4"},
+	}
+}
+
+func (a *App) find(name string) *command {
+	for _, c := range a.commands() {
+		for _, n := range c.names {
+			if n == name {
+				cc := c
+				return &cc
+			}
+		}
+	}
+	return nil
+}
+
+// Run executes the command line and returns the exit code.
+func (a *App) Run(args []string) int {
+	a.setupUI(args)
+	if len(args) == 0 {
+		return a.cmdHelp(nil)
+	}
+	c := a.find(args[0])
+	if c == nil {
+		// v1 prints help for unknown commands and exits 0 (local-https.sh:2650-2653).
+		return a.cmdHelp(nil)
+	}
+	if c.phase != "" {
+		a.ui.Error("%s is not available in this development build yet (planned for %s of Local HTTPS 2.0).", c.names[0], c.phase)
+		return ExitNotAvailable
+	}
+	o, err := parseOpts(args[1:], c.spec)
+	if err != nil {
+		a.ui.Error("%v", err)
+		return ExitUsage
+	}
+	for _, u := range o.unknown {
+		a.ui.Warn("Ignoring unknown option %s", u)
+	}
+	return c.run(a, o)
+}
+
+func (a *App) setupUI(args []string) {
+	has := func(f string) bool {
+		for _, x := range args {
+			if x == f {
+				return true
+			}
+		}
+		return false
+	}
+	color := a.StdoutTTY && a.Getenv("NO_COLOR") == "" && !has("--no-color") && a.Getenv("TERM") != "dumb"
+	if color {
+		if f, ok := a.Stdout.(*os.File); ok {
+			color = platform.EnableColor(f)
+		}
+	}
+	nonInteractive := truthy(a.Getenv("LOCAL_HTTPS_NONINTERACTIVE")) || !a.StdinTTY
+	var in *bufio.Reader
+	if a.Stdin != nil {
+		in = bufio.NewReader(a.Stdin)
+	}
+	a.ui = &ui{
+		out: a.Stdout, err: a.Stderr, in: in, color: color,
+		json: has("--json"), verbose: has("--verbose") || truthy(a.Getenv("LOCAL_HTTPS_VERBOSE")),
+		interactive: !nonInteractive,
+	}
+}
+
+func (a *App) requirePrivileged() bool {
+	if a.Privileged() {
+		return true
+	}
+	a.ui.Error("%s", platform.PrivilegeHint())
+	return false
+}
+
+func (a *App) cmdVersion(*opts) int {
+	fmt.Fprintln(a.Stdout, buildinfo.VersionLine())
+	return ExitOK
+}
+
+func (a *App) cmdHelp(*opts) int {
+	w := a.Stdout
+	fmt.Fprintf(w, "%s %s\n\nUsage:\n", buildinfo.ProductName, buildinfo.Version)
+	var later []command
+	for _, c := range a.commands() {
+		if c.hidden {
+			continue
+		}
+		if c.phase != "" {
+			later = append(later, c)
+			continue
+		}
+		fmt.Fprintf(w, "  %s %s\n", buildinfo.Command, strings.TrimSpace(c.names[0]+" "+c.usage))
+		fmt.Fprintf(w, "      %s\n", c.help)
+	}
+	fmt.Fprintln(w, "\nGlobal options: --json, --no-color (or NO_COLOR=1), --verbose, --yes, --dry-run")
+	fmt.Fprintln(w, "Subcommand form also works, for example: local-https status")
+	if len(later) > 0 {
+		fmt.Fprintln(w, "\nNot available in this development build yet:")
+		for _, c := range later {
+			fmt.Fprintf(w, "  %-20s %s (%s)\n", c.names[0], c.help, c.phase)
+		}
+	}
+	fmt.Fprintf(w, "\nDocumentation and source: %s\n", buildinfo.RepoURL())
+	return ExitOK
+}
+
+var errNotInstalled = errors.New("not installed. Run: local-https --install")

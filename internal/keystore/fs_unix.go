@@ -223,3 +223,37 @@ func ensureDir(dir string, spec DirSpec) error {
 	}
 	return checkSafeDir(abs, 0, false)
 }
+
+func applySpec(path string, spec FileSpec) error {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%w: %s is not a regular file", ErrUnsafePath, path)
+	}
+	if spec.UID >= 0 || spec.GID >= 0 {
+		uid, _ := statOwner(fi)
+		st, _ := fi.Sys().(*syscall.Stat_t)
+		if (spec.UID >= 0 && uint32(spec.UID) != uid) || (spec.GID >= 0 && st != nil && uint32(spec.GID) != st.Gid) {
+			if err := f.Chown(spec.UID, spec.GID); err != nil {
+				return fmt.Errorf("set owner of %s: %w", path, err)
+			}
+		}
+	}
+	mode := spec.Mode
+	if mode == 0 {
+		mode = 0o600
+	}
+	if fi.Mode().Perm() != mode {
+		if err := f.Chmod(mode); err != nil {
+			return fmt.Errorf("set mode of %s: %w", path, err)
+		}
+	}
+	return nil
+}

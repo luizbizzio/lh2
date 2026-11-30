@@ -205,3 +205,10 @@ func (k FileKey) Generate(kt pki.KeyType) (crypto.Signer, error) {
 	}
 	return s, nil
 }
+
+// ApplySpec corrects the ownership, mode (Unix) or ACL (Windows) of an
+// existing regular file without rewriting its content. It operates on an
+// open descriptor obtained without following symlinks.
+func ApplySpec(path string, spec FileSpec) error {
+	return applySpec(path, spec)
+}

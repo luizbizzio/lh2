@@ -366,3 +366,25 @@ func (s Store) PruneIntermediates(keep ...string) error {
 	}
 	return errors.Join(errs...)
 }
+
+// PublicIssuer returns an issuer description built from certificates only
+// (no private keys), for read-only commands such as --status and --check
+// that must work without root. Its Signer is nil: it cannot sign.
+func (s Store) PublicIssuer(cfg *config.Config) (*pki.Issuer, error) {
+	root, err := s.LoadRoot(cfg.Profile)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Profile == config.ProfileLegacyV1 {
+		return &pki.Issuer{Mode: pki.ModeLegacyRootDirect, Cert: root, Root: root, Served: []*x509.Certificate{root}}, nil
+	}
+	inter, _, err := s.loadIntermediate()
+	if err != nil {
+		return nil, err
+	}
+	scope, ok := pki.ScopeFromCertificate(inter)
+	if !ok {
+		return nil, errors.New("intermediate CA has no name constraints")
+	}
+	return &pki.Issuer{Mode: pki.ModeIntermediate, Cert: inter, Root: root, Served: []*x509.Certificate{inter}, Scope: &scope}, nil
+}

@@ -1,0 +1,309 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2024-2026 Luiz Bizzio
+
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/discovery"
+	"github.com/luizbizzio/local-https/internal/formats"
+	"github.com/luizbizzio/local-https/internal/keystore"
+	"github.com/luizbizzio/local-https/internal/pki"
+	"github.com/luizbizzio/local-https/internal/state"
+)
+
+// rootOnlineNotice is shown whenever the Root CA key is on this host.
+const rootOnlineNotice = `Root CA key: ONLINE. The Root CA private key is stored on this host in a
+root-only file. Anyone who gains root access to this host can copy it and
+issue certificates that your devices will trust for ANY website or IP
+address. The intermediate CA's name constraints do NOT limit the root key.
+Keep this host secure. An encrypted root backup and a guided offline-root
+workflow are planned for a later development build of 2.0.`
+
+func (a *App) cmdInstall(o *opts) int {
+	if !a.requirePrivileged() {
+		return ExitError
+	}
+	ctx := context.Background()
+	in := a.detect()
+	switch in.kind {
+	case installV2:
+		// v1 prints this and exits 0 (local-https.sh:2472-2490).
+		a.ui.Println("")
+		a.ui.OK("Already installed.")
+		a.ui.KV("Config", a.Paths.ConfigFile)
+		a.ui.Println("\nUse:\n  local-https --renew\n  local-https --status\n  local-https --add-cert <id> ...")
+		return ExitOK
+	case installV1:
+		a.ui.Error("A Local HTTPS 1.x installation was found (%s). Migrating it is not available in this development build yet (Phase 2). Nothing was changed.", a.Paths.LegacyCertDir)
+		return ExitError
+	}
+
+	domain, source, err := a.resolveDomain(ctx, o, "")
+	if err != nil {
+		a.ui.Error("%v", err)
+		return ExitError
+	}
+	if o.value("--domain") == "" && a.Getenv("LOCAL_HTTPS_DOMAIN") == "" {
+		for {
+			ans := a.ui.Ask("Certificate domain name (e.g. pi.hole, home.lan)", domain)
+			d, err := pki.NormalizeDNSName(ans)
+			if err == nil {
+				if d != domain {
+					source = "prompt"
+				}
+				domain = d
+				break
+			}
+			a.ui.Warn("Invalid domain. Use letters, digits, dots, and hyphens.")
+		}
+	}
+
+	cfg := config.NewStandard(domain)
+	host := a.discoverHost(ctx, cfg.Identity.Tailscale)
+	cfg.Issuer.ScopeDNS = scopeNames(cfg, host)
+
+	for _, p := range discovery.GlobalIPv6Prefixes(host.Addrs, cfg.TrustedPrefixes()) {
+		if a.ui.Confirm(fmt.Sprintf("Trust the global IPv6 prefix %s for certificate addresses?", p), false) {
+			cfg.Network.TrustedPrefixes = append(cfg.Network.TrustedPrefixes, p.String())
+		} else {
+			a.ui.Info("Not trusting %s; add it later in %s (network.trusted_prefixes).", p, a.Paths.ConfigFile)
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		a.ui.Error("invalid configuration: %v", err)
+		return ExitError
+	}
+
+	scope, _ := pki.Scope{DNS: append([]string{cfg.Identity.Domain}, cfg.Issuer.ScopeDNS...), IP: cfg.TrustedPrefixes()}.Normalize()
+	a.ui.Println("")
+	a.ui.Step("Planned changes")
+	a.ui.KV("Domain", fmt.Sprintf("%s (from %s)", domain, source))
+	a.ui.KV("New Root CA", "ECDSA P-256, valid 10 years, stays on this host (see notice below)")
+	a.ui.KV("Intermediate CA", "ECDSA P-256, valid 1 year, renewed automatically")
+	a.ui.KV("Approved names", strings.Join(scope.DNS, ", ")+" (and their subdomains)")
+	var pfx []string
+	for _, p := range scope.IP {
+		pfx = append(pfx, p.String())
+	}
+	a.ui.KV("Trusted networks", strings.Join(pfx, ", "))
+	a.ui.KV("Certificate policy", fmt.Sprintf("leaf %s, renew %s before expiry, check every %s", cfg.Policy.LeafValidity, cfg.Policy.RenewBefore, cfg.Policy.CheckInterval))
+	a.ui.KV("Files", fmt.Sprintf("%s (config, CA, keys), %s (state)", a.Paths.ConfigDir, a.Paths.StateDir))
+	a.ui.Println("")
+	a.ui.Warn("%s", rootOnlineNotice)
+	a.ui.Println("")
+	if o.has("--dry-run") {
+		a.ui.Info("Dry run: nothing was changed.")
+		return ExitOK
+	}
+	if !o.has("--yes") && !a.ui.Confirm("Continue?", false) {
+		if a.ui.interactive {
+			a.ui.Fail("Aborted.")
+			return ExitError
+		}
+		// Non-interactive runs without --yes keep v1's behaviour of proceeding
+		// (v1 confirm_start returns success when non-interactive).
+	}
+
+	for _, d := range []struct {
+		path string
+		spec keystore.DirSpec
+	}{
+		{a.Paths.ConfigDir, a.OpenDirSpec}, {a.Paths.CADir, a.DirSpec}, {a.Paths.PrivateDir, a.DirSpec},
+		{a.Paths.DeployDir, a.OpenDirSpec}, {a.Paths.StateDir, a.OpenDirSpec}, {a.Paths.SnapshotDir, a.DirSpec},
+	} {
+		if err := keystore.EnsureDir(d.path, d.spec); err != nil {
+			a.ui.Error("create %s: %v", d.path, err)
+			return ExitError
+		}
+	}
+	now := a.Now()
+	is, err := a.store().Initialize(cfg, host.Hostname, now)
+	if err != nil {
+		a.ui.Error("create CA: %v", err)
+		return ExitError
+	}
+	a.ui.OK("Root CA created: %s", is.Root.Subject.CommonName)
+	a.ui.OK("Intermediate CA created (expires %s)", is.Cert.NotAfter.UTC().Format("2006-01-02"))
+	if err := cfg.Save(a.Paths.ConfigFile, a.PublicSpec); err != nil {
+		a.ui.Error("save config: %v", err)
+		return ExitError
+	}
+	st := state.New(now)
+	st.AddEvent(now, "installed", "", "new standard installation")
+	if err := st.Save(a.Paths.StateFile, a.PublicSpec); err != nil {
+		a.ui.Error("save state: %v", err)
+		return ExitError
+	}
+
+	a.ui.Println("")
+	a.ui.Step("Install the Root CA on your devices (one-time trust decision)")
+	a.ui.KV("Root CA file", a.Paths.PublicRoot)
+	a.ui.KV("SHA-256 fingerprint", pki.FingerprintColon(is.Root))
+	a.ui.Println("Compare this fingerprint with the one your device shows before trusting it.")
+	a.ui.Println("")
+	a.ui.Printf("%s", formats.EncodeCertificatesPEM(is.Root))
+	a.ui.Println("")
+	a.ui.Info("Next: add a certificate for a service, for example:")
+	a.ui.Println("  local-https --add-cert web --out bundle:/etc/myservice/tls.pem --owner root --mode 0640")
+	a.ui.Warn("Automatic renewal scheduling and service integrations (Pi-hole, Technitium) arrive in Phase 2 of this development build; run local-https --renew manually until then.")
+	a.ui.OK("Done.")
+	return ExitOK
+}
+
+// parseOutput parses "<format>:<path>". The first colon separates them, so
+// Windows paths such as bundle:C:\certs\tls.pem work.
+func parseOutput(s string) (config.Output, error) {
+	f, p, ok := strings.Cut(s, ":")
+	if !ok || f == "" || p == "" {
+		return config.Output{}, fmt.Errorf("--out must be <format>:<path> (formats: cert, chain, fullchain, key, bundle, legacy-pem, pfx, der)")
+	}
+	return config.Output{Format: config.OutputFormat(f), Path: p}, nil
+}
+
+// parseReload accepts a JSON array (["systemctl","reload","nginx"]) or a
+// whitespace-separated command without quoting. No shell is ever involved.
+func parseReload(s string) ([]string, error) {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "[") {
+		var argv []string
+		if err := json.Unmarshal([]byte(s), &argv); err != nil {
+			return nil, fmt.Errorf("--reload: invalid JSON array: %w", err)
+		}
+		return argv, nil
+	}
+	if strings.ContainsAny(s, `"'`+"`$|&;<>\\") {
+		return nil, fmt.Errorf(`--reload: quoting and shell syntax are not supported; use a JSON array such as '["systemctl","reload","nginx"]'`)
+	}
+	return strings.Fields(s), nil
+}
+
+func (a *App) cmdAddCert(o *opts) int {
+	if !a.requirePrivileged() {
+		return ExitError
+	}
+	if len(o.args) != 1 {
+		a.ui.Error("usage: local-https --add-cert <id> [options]")
+		return ExitUsage
+	}
+	in := a.detect()
+	if in.kind != installV2 || in.err != nil {
+		a.ui.Error("%v", firstErr(in.err, errNotInstalled))
+		return ExitError
+	}
+	cfg := in.cfg
+	id := o.args[0]
+	if cfg.Find(id) != nil {
+		a.ui.Error("a certificate with id %q already exists", id)
+		return ExitError
+	}
+	c := config.Certificate{ID: id, Kind: config.KindManual, HostIdentity: !o.has("--no-host-identity"),
+		DNSNames: o.all("--name"), IPs: o.all("--ip"), KeyType: o.value("--key-type")}
+	if o.has("--no-key-rotation") {
+		f := false
+		c.RotateKey = &f
+	}
+	for _, s := range o.all("--out") {
+		out, err := parseOutput(s)
+		if err != nil {
+			a.ui.Error("%v", err)
+			return ExitUsage
+		}
+		out.Owner, out.Group, out.Mode = o.value("--owner"), o.value("--group"), o.value("--mode")
+		c.Outputs = append(c.Outputs, out)
+	}
+	if r := o.value("--reload"); r != "" {
+		argv, err := parseReload(r)
+		if err != nil {
+			a.ui.Error("%v", err)
+			return ExitUsage
+		}
+		c.Reload = argv
+	}
+	if h := o.value("--health"); h != "" {
+		c.Health = &config.Health{Address: h}
+	}
+	cfg.Certificates = append(cfg.Certificates, c)
+	if err := cfg.Validate(); err != nil {
+		a.ui.Error("%v", err)
+		return ExitError
+	}
+	if o.has("--dry-run") {
+		a.ui.Info("Dry run: certificate %q is valid; nothing was changed.", id)
+		return ExitOK
+	}
+	if err := cfg.Save(a.Paths.ConfigFile, a.PublicSpec); err != nil {
+		a.ui.Error("save config: %v", err)
+		return ExitError
+	}
+	a.ui.OK("Added certificate %q.", id)
+	return a.renew(cfg, []string{id}, false, false)
+}
+
+func (a *App) cmdRemoveCert(o *opts) int {
+	if !a.requirePrivileged() {
+		return ExitError
+	}
+	if len(o.args) != 1 {
+		a.ui.Error("usage: local-https --remove-cert <id>")
+		return ExitUsage
+	}
+	in := a.detect()
+	if in.kind != installV2 || in.err != nil {
+		a.ui.Error("%v", firstErr(in.err, errNotInstalled))
+		return ExitError
+	}
+	cfg, id := in.cfg, o.args[0]
+	idx := -1
+	for i, c := range cfg.Certificates {
+		if c.ID == id {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		a.ui.Error("no certificate with id %q", id)
+		return ExitError
+	}
+	if cfg.Certificates[idx].Kind != config.KindManual {
+		a.ui.Error("%q is managed by a service integration; remove it with --configure", id)
+		return ExitError
+	}
+	outs := cfg.Certificates[idx].Outputs
+	cfg.Certificates = append(cfg.Certificates[:idx], cfg.Certificates[idx+1:]...)
+	if o.has("--dry-run") {
+		a.ui.Info("Dry run: would stop managing %q.", id)
+		return ExitOK
+	}
+	if err := cfg.Save(a.Paths.ConfigFile, a.PublicSpec); err != nil {
+		a.ui.Error("save config: %v", err)
+		return ExitError
+	}
+	if st, err := state.Load(a.Paths.StateFile); err == nil {
+		delete(st.Certificates, id)
+		st.AddEvent(a.Now(), "removed", id, "certificate no longer managed")
+		_ = st.Save(a.Paths.StateFile, a.PublicSpec)
+	}
+	a.ui.OK("Stopped managing %q. No files were deleted.", id)
+	for _, out := range outs {
+		a.ui.Info("Deployed file kept: %s", out.Path)
+	}
+	a.ui.Info("Stored keys kept: %s", a.Paths.CertDir(id))
+	return ExitOK
+}
+
+func firstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
