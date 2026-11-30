@@ -1,0 +1,154 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2024-2026 Luiz Bizzio
+
+// Package state stores what Local HTTPS has done: issued certificates,
+// deployment results, renewal failures and an event history. It holds no
+// secrets (it is readable by `--status` without root, like v1's state.env).
+package state
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/luizbizzio/local-https/internal/keystore"
+)
+
+// SchemaVersion is the current state schema.
+const SchemaVersion = 1
+
+// MaxStateSize bounds state reads.
+const MaxStateSize = 4 << 20
+
+// MaxEvents bounds the retained event history.
+const MaxEvents = 300
+
+// State is the persisted runtime state.
+type State struct {
+	Schema       int                   `json:"schema"`
+	InstalledAt  time.Time             `json:"installed_at"`
+	LastRunAt    time.Time             `json:"last_run_at"`
+	Root         *CAState              `json:"root,omitempty"`
+	Intermediate *CAState              `json:"intermediate,omitempty"`
+	Certificates map[string]*CertState `json:"certificates"`
+	Events       []Event               `json:"events,omitempty"`
+}
+
+// CAState records the identity of a CA certificate.
+type CAState struct {
+	FingerprintSHA256 string    `json:"fingerprint_sha256"`
+	Serial            string    `json:"serial"`
+	Subject           string    `json:"subject"`
+	NotAfter          time.Time `json:"not_after"`
+}
+
+// CertState records the current certificate of one managed entry.
+type CertState struct {
+	Serial            string        `json:"serial"`
+	IssuerSerial      string        `json:"issuer_serial"`
+	NotBefore         time.Time     `json:"not_before"`
+	NotAfter          time.Time     `json:"not_after"`
+	DNSNames          []string      `json:"dns_names,omitempty"`
+	IPs               []string      `json:"ips,omitempty"`
+	CertSHA256        string        `json:"cert_sha256"`
+	KeySPKISHA256     string        `json:"key_spki_sha256"`
+	IssuedAt          time.Time     `json:"issued_at"`
+	LastDeploy        *DeployResult `json:"last_deploy,omitempty"`
+	ConsecutiveErrors int           `json:"consecutive_errors,omitempty"`
+	LastError         string        `json:"last_error,omitempty"`
+	NextAttemptAt     time.Time     `json:"next_attempt_at,omitzero"`
+}
+
+// DeployResult records the outcome of the last deployment.
+type DeployResult struct {
+	At                time.Time `json:"at"`
+	OK                bool      `json:"ok"`
+	Message           string    `json:"message,omitempty"`
+	ServedCertSHA256  string    `json:"served_cert_sha256,omitempty"`
+	HealthChecked     bool      `json:"health_checked"`
+	OutputFilesSHA256 []string  `json:"output_files_sha256,omitempty"`
+}
+
+// Event is one entry of the history shown by --status and --doctor.
+type Event struct {
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind"`
+	Cert    string    `json:"cert,omitempty"`
+	Message string    `json:"message"`
+}
+
+// New returns an empty state.
+func New(now time.Time) *State {
+	return &State{Schema: SchemaVersion, InstalledAt: now.UTC(), Certificates: map[string]*CertState{}}
+}
+
+// AddEvent appends an event, keeping at most MaxEvents.
+func (s *State) AddEvent(at time.Time, kind, cert, msg string) {
+	s.Events = append(s.Events, Event{At: at.UTC(), Kind: kind, Cert: cert, Message: msg})
+	if len(s.Events) > MaxEvents {
+		s.Events = slices.Clone(s.Events[len(s.Events)-MaxEvents:])
+	}
+}
+
+// Parse decodes a state document strictly.
+func Parse(data []byte) (*State, error) {
+	if len(data) > MaxStateSize {
+		return nil, fmt.Errorf("state is too large (%d bytes)", len(data))
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var s State
+	if err := dec.Decode(&s); err != nil {
+		return nil, fmt.Errorf("parse state: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("parse state: unexpected data after the JSON object")
+	}
+	if s.Schema != SchemaVersion {
+		return nil, fmt.Errorf("state schema %d is not supported", s.Schema)
+	}
+	if s.Certificates == nil {
+		s.Certificates = map[string]*CertState{}
+	}
+	for id, c := range s.Certificates {
+		if c == nil {
+			return nil, fmt.Errorf("parse state: certificate %q is null", id)
+		}
+	}
+	return &s, nil
+}
+
+// Load reads the state file. A missing file returns (nil, os.ErrNotExist).
+func Load(path string) (*State, error) {
+	b, err := keystore.ReadFileSafe(path, MaxStateSize)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(b)
+}
+
+// LoadOrNew loads the state or returns a new one if the file is missing.
+func LoadOrNew(path string, now time.Time) (*State, error) {
+	s, err := Load(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return New(now), nil
+	}
+	return s, err
+}
+
+// Save writes the state atomically.
+func (s *State) Save(path string, spec keystore.FileSpec) error {
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return keystore.WriteFileAtomic(path, append(b, '\n'), spec)
+}
