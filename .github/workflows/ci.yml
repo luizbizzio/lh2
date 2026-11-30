@@ -81,7 +81,7 @@ jobs:
         run: go test -race -count=1 ./...
       # Independent relying parties. Trust is passed per invocation; nothing is
       # installed into a system trust store.
-      - name: Relying-party tests (Linux: OpenSSL, NSS, .NET)
+      - name: "Relying-party tests (Linux: OpenSSL, NSS, .NET)"
         if: runner.os == 'Linux'
         shell: bash
         run: |
