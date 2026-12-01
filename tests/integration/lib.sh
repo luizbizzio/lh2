@@ -121,17 +121,19 @@ expect_mode() {
 # installer now installs v6, so the stubs stand in for it; everything Local
 # HTTPS changes (lighttpd.conf, the PEM, the service) is real.
 install_pihole5_fixture() {
-  # Package mirrors occasionally refuse connections on CI runners; retry.
-  local ok=0
+  # security.ubuntu.com repeatedly answered 503 for the newest Lighttpd
+  # build on CI runners. Retry, then fall back to the release pocket's
+  # build (same Lighttpd 1.4.74 with mod_openssl).
+  local ok=0 codename pkgs
+  codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
   for attempt in 1 2 3; do
-    if sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lighttpd lighttpd-mod-openssl >/dev/null; then
+    pkgs="lighttpd lighttpd-mod-openssl"
+    [ "$attempt" = 1 ] || pkgs="lighttpd/$codename lighttpd-mod-openssl/$codename"
+    # shellcheck disable=SC2086
+    if sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null; then
       ok=1; break
     fi
-    echo "apt-get failed (attempt $attempt); retrying in 20 s via the runner's archive mirror"
-    # security.ubuntu.com refused connections repeatedly on CI; the
-    # archive mirror carries the same -security pocket.
-    sudo sed -i -E 's#https?://security\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
-      /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+    echo "apt-get failed (attempt $attempt); retrying in 20 s with the $codename release packages"
     sleep 20
   done
   [ "$ok" = 1 ] || fail "could not install Lighttpd"
