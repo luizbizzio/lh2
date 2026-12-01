@@ -154,4 +154,11 @@ jobs:
           [ "$GOOS" = windows ] && out="$out.exe"
           go build -ldflags="-s -w -buildid=" -o "$out" ./cmd/local-https
           ls -l "$out"
+          # Size budget: 12 MiB for every target (Pi Zero / 512 MB devices).
+          size=$(stat -c %s "$out")
+          [ "$size" -le 12582912 ] || { echo "::error::$out is $size bytes, over the 12 MiB budget"; exit 1; }
+          if [ "$GOOS" != windows ]; then
+            go build -ldflags="-s -w" -o "dist/lh-verify" ./cmd/lh-verify
+            ls -l dist/lh-verify
+          fi
           go vet ./...

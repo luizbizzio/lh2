@@ -19,11 +19,12 @@ python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$FIX" >/tmp/http.lo
 trap 'kill $! 2>/dev/null || true' EXIT
 for _ in $(seq 1 30); do curl -fsS -o /dev/null "$URL/good/manifest.json" && break; sleep 0.5; done
 
-step "LibreSSL path"
-sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/good" LOCAL_HTTPS_HELPER_BASE="$URL/helpers" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh" | tee /tmp/out
+step "LibreSSL path (the system /usr/bin/openssl; Homebrew's OpenSSL is not on this PATH)"
+SYS=/usr/bin:/bin:/usr/sbin:/sbin
+sudo env PATH="$SYS" LOCAL_HTTPS_RELEASE_BASE="$URL/good" LOCAL_HTTPS_HELPER_BASE="$URL/helpers" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh" | tee /tmp/out
 grep -q "verified with LibreSSL" /tmp/out || fail "LibreSSL was not used"
 [ "$(/usr/local/bin/local-https --version | awk '{print $NF}')" = 2.0.0 ] || fail "wrong version"
-if sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/badsig" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh" >/tmp/out 2>&1; then fail "bad signature accepted"; fi
+if sudo env PATH="$SYS" LOCAL_HTTPS_RELEASE_BASE="$URL/badsig" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh" >/tmp/out 2>&1; then fail "bad signature accepted"; fi
 grep -q "signature is NOT valid" /tmp/out || { cat /tmp/out; fail "wrong refusal"; }
 
 step "lh-verify path (no openssl on PATH)"

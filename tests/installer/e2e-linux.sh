@@ -38,6 +38,7 @@ expect_fail() { # expect_fail "message" command...
   grep -q "$msg" /tmp/out || { cat /tmp/out; fail "expected '$msg'"; }
 }
 installed() { /usr/local/sbin/local-https --version | awk '{print $NF}'; }
+out() { "$@" >/tmp/out 2>&1; }
 
 step "OpenSSL path with dash (/bin/sh)"
 inst sh good || { cat /tmp/out; fail "install failed"; }
@@ -54,8 +55,8 @@ expect_fail "signature is NOT valid" inst sh badsig
 expect_fail "does not match the SHA-256 in the signed manifest" inst sh badbin
 expect_fail "older than 2.0.0" inst sh old
 [ "$(sha256sum /usr/local/sbin/local-https)" = "$before" ] || fail "a refused installation changed the binary"
-expect_fail "must use https" sudo env LOCAL_HTTPS_RELEASE_BASE=http://example.com LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh"
-expect_fail "no trusted release keys" sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/good" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.nokeys.sh"
+expect_fail "must use https" out sudo env LOCAL_HTTPS_RELEASE_BASE=http://example.com LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh"
+expect_fail "no trusted release keys" out sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/good" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.nokeys.sh"
 
 step "No downgrade of an installed newer version"
 inst sh newer || { cat /tmp/out; fail "install 2.0.1 failed"; }
@@ -91,7 +92,7 @@ expect_fail "does not match the signed manifest" upd badbin --yes
 expect_fail "needs confirmation" upd newer
 upd old --yes || { cat /tmp/out; fail "an older release must be reported, not installed"; }
 grep -q "up to date" /tmp/out || { cat /tmp/out; fail "an older release must not be offered"; }
-expect_fail "no trusted release keys" sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/newer" /usr/local/sbin/local-https --update --yes
+expect_fail "no trusted release keys" out sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/newer" /usr/local/sbin/local-https --update --yes
 [ "$(sha256sum /usr/local/sbin/local-https)" = "$before" ] || fail "a refused update changed the binary"
 upd newer --yes || { cat /tmp/out; fail "update to 2.0.1 failed"; }
 cat /tmp/out

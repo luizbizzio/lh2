@@ -1,0 +1,62 @@
+name: Release build (unsigned, not published)
+
+# Builds a release candidate reproducibly and uploads it as a workflow
+# artifact. It holds no signing key, signs nothing and publishes nothing:
+# the maintainer rebuilds or compares SHA256SUMS, signs manifest.json
+# offline and publishes only with explicit approval (docs/release/signing.md).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build, e.g. 2.0.0"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.4"
+
+jobs:
+  build:
+    name: Build ${{ inputs.version }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Build
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          bash tools/release/build.sh "$VERSION" dist
+          bash tools/release/build-helpers.sh dist/helpers
+      - name: Rebuild and compare (reproducibility)
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          go clean -cache
+          bash tools/release/build.sh "$VERSION" rebuild > /dev/null
+          diff dist/SHA256SUMS rebuild/SHA256SUMS
+      - name: SBOM (CycloneDX)
+        run: |
+          for f in dist/local-https-*; do
+            go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 bin -json -output "$f.cdx.json" "$f"
+          done
+      - name: Binary size budget (12 MiB, linux/armv6 included)
+        run: |
+          for f in dist/local-https-*; do
+            case "$f" in *.cdx.json) continue ;; esac
+            size=$(stat -c %s "$f")
+            echo "$size $f"
+            [ "$size" -le 12582912 ] || { echo "::error::$f is over the 12 MiB budget"; exit 1; }
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-https-${{ inputs.version }}-unsigned
+          path: dist/
+          if-no-files-found: error

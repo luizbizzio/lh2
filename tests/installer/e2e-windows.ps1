@@ -74,3 +74,6 @@ try {
 }
 if ($failed) { exit 1 }
 Write-Host 'PASS: install.ps1'
+# The runner's wrapper exits with $LASTEXITCODE, which is the last
+# (deliberately failing) installer run.
+exit 0

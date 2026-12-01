@@ -24,6 +24,7 @@
 #   LOCAL_HTTPS_UPDATE_ONLY=1      install the binary only (v1 --update)
 #   LOCAL_HTTPS_NONINTERACTIVE=1   no prompts
 #   LOCAL_HTTPS_EXPECTED_SHA256=H  also pin the SHA-256 of manifest.json
+# shellcheck disable=SC2034 # LH_VERIFY_SHA256_* are read through eval
 set -eu
 umask 077
 
@@ -232,7 +233,7 @@ main() {
   nkeys=$(write_keys)
   [ "$nkeys" -gt 0 ] || die "this installer contains no trusted release keys (development copy); nothing can be verified, so nothing is installed"
 
-  info "Downloading the release manifest from $BASE"
+  info "Local HTTPS installer $INSTALLER_VERSION: downloading the release manifest from $BASE"
   fetch "$BASE/manifest.json" "$TMP/manifest.json"
   fetch "$BASE/manifest.json.sig" "$TMP/manifest.json.sig"
   verify_manifest
