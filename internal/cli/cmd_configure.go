@@ -41,12 +41,8 @@ func (a *App) ensureScheduler(cfg *config.Config) {
 	switch {
 	case a.Scheduler != nil:
 		method, err = a.Scheduler(context.Background())
-	case runtime.GOOS == "linux":
-		svcs := platform.Services{Runner: a.Runner}
-		method, err = scheduler.Linux{Runner: a.Runner, Services: svcs, UnitDir: a.unitDir(), CronDir: "/etc/cron.d", Binary: a.Paths.Binary}.Install(context.Background())
 	default:
-		a.ui.Warn("Automatic renewal scheduling on %s arrives in Phase 3; run local-https --renew periodically until then.", runtime.GOOS)
-		return
+		method, err = a.hostScheduler().Install(context.Background())
 	}
 	if err != nil {
 		a.ui.Warn("Renewal schedule not installed: %v", err)
@@ -524,4 +520,9 @@ func (a *App) configureTechnitiumAPI(ctx context.Context, cfg *config.Config, id
 	}
 	a.ui.Info("On renew, local-https updates: %s (Technitium reloads it automatically).", pfxPath)
 	return ExitOK
+}
+
+// hostScheduler returns the renewal scheduler of this operating system.
+func (a *App) hostScheduler() scheduler.Installer {
+	return scheduler.ForHost(runtime.GOOS, a.Runner, platform.Services{Runner: a.Runner}, a.unitDir(), a.Paths.Binary)
 }

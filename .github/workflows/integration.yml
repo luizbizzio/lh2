@@ -53,11 +53,27 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
-      - name: Admin ACL tests
+      - name: Admin ACL and Task Scheduler tests
         shell: pwsh
         run: |
           $env:LOCAL_HTTPS_TEST_ADMIN = "1"
           go test -count=1 -v -run Admin ./internal/keystore/
+          go test -count=1 -v -run RealTaskScheduler ./internal/scheduler/
+
+  launchd-macos:
+    name: launchd schedule (macOS, root)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Load, check and remove the launchd daemon
+        run: |
+          go test -c -o sched.test ./internal/scheduler
+          sudo LOCAL_HTTPS_TEST_ROOT=1 ./sched.test -test.run RealLaunchd -test.v -test.count=1
 
   pihole:
     name: Pi-hole 6 (FTL)

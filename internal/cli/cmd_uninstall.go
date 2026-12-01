@@ -20,7 +20,6 @@ import (
 	"github.com/luizbizzio/local-https/internal/integrations/technitium"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/platform"
-	"github.com/luizbizzio/local-https/internal/scheduler"
 )
 
 // v1 cron log and logrotate files (local-https.sh:107-108).
@@ -81,7 +80,7 @@ func (a *App) cmdUninstall(o *opts) int {
 	var errs []error
 	if runtime.GOOS == "linux" {
 		svcs := platform.Services{Runner: a.Runner}
-		errs = append(errs, scheduler.Linux{Runner: a.Runner, Services: svcs, UnitDir: a.unitDir(), CronDir: "/etc/cron.d", Binary: a.Paths.Binary}.Remove(ctx))
+		errs = append(errs, a.hostScheduler().Remove(ctx))
 		for _, f := range []string{v1CronLog, v1Logrotate} {
 			errs = append(errs, keystore.RemoveFile(f))
 		}

@@ -33,7 +33,6 @@ import (
 	"github.com/luizbizzio/local-https/internal/pki"
 	"github.com/luizbizzio/local-https/internal/platform"
 	"github.com/luizbizzio/local-https/internal/renewal"
-	"github.com/luizbizzio/local-https/internal/scheduler"
 	"github.com/luizbizzio/local-https/internal/state"
 )
 
@@ -503,8 +502,8 @@ func (d *doctor) checkServed(ctx context.Context, check, addr, serverName string
 
 func (d *doctor) checkScheduler(ctx context.Context, cfg *config.Config, st *state.State, now time.Time) {
 	a := d.a
-	if runtime.GOOS == "linux" && a.Scheduler == nil {
-		method := scheduler.Linux{Runner: a.Runner, UnitDir: a.unitDir(), CronDir: "/etc/cron.d"}.Detect(ctx)
+	if a.Scheduler == nil {
+		method := a.hostScheduler().Detect(ctx)
 		if method == "" && cfg.Scheduler.Origin != "v1" {
 			d.add("Automatic renewal", sevFail, "no renewal timer or cron entry found", "local-https --configure")
 		} else if method != "" {
