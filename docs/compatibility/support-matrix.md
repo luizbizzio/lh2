@@ -36,7 +36,9 @@ means QEMU user-mode, not real hardware.
 | Pi-hole 5 web server (Lighttpd) | integration-tested on Pi-hole 5's layout | `tests/integration/lighttpd.sh`, `migration-v1-lighttpd.sh` (Pi-hole 5 itself is end of life; its commands are stubs) |
 | Technitium DNS Server | integration-tested | `tests/integration/technitium.sh` |
 | Manual targets (any program reading PEM/PFX files) | core-tested | CLI tests; Docker exports |
-| AdGuard Home, Nginx, Proxmox, ... | planned | Phase 4 |
+| AdGuard Home v1.0.0 (native install) | integration-tested | `tests/integration/adguard.sh`: API configuration (DNS gap ≤ 0.2 s), renewals without a restart. The snap and containers are not configured automatically ([guide](../integrations/adguard-home.md)) |
+| Nginx (Ubuntu package) | integration-tested | `tests/integration/nginx.sh`: graceful reload, rollback when `nginx -t` fails, purge refusal ([guide](../integrations/nginx.md)) |
+| Proxmox VE, Jellyfin, Grafana, Cockpit, ... | planned | after 2.0; manual targets work today |
 
 ## Upgrades from v1
 

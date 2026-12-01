@@ -542,7 +542,7 @@ func (d *doctor) checkNetwork(ctx context.Context, cfg *config.Config) {
 	c, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if addrs, err := net.DefaultResolver.LookupHost(c, cfg.Identity.Domain); err != nil || len(addrs) == 0 {
-		d.add("DNS", sevWarn, cfg.Identity.Domain+" does not resolve on this host", "add a local DNS record for it (for example in Pi-hole: Local DNS Records)")
+		d.add("DNS", sevWarn, cfg.Identity.Domain+" does not resolve on this host", "add a local DNS record for it: local-https --dns-record (Pi-hole 6), or in your DNS server")
 	} else {
 		d.secretish(addrs...)
 		d.add("DNS", sevOK, cfg.Identity.Domain+" resolves to "+strings.Join(addrs, ", "), "")

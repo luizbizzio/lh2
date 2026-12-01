@@ -331,3 +331,23 @@ func TestV1InstallationIsDetectedAndUntouched(t *testing.T) {
 		t.Fatalf("v1 cert with 30 days left: --check must exit 0, got %d", code)
 	}
 }
+
+func TestDNSRecordWithoutPihole(t *testing.T) {
+	h := newHarness(t)
+	if code, _, errOut := h.run("--install", "--domain", "home.lan"); code != 0 {
+		t.Fatalf("install: %d %s", code, errOut)
+	}
+	for _, bad := range []string{"127.0.0.1", "0.0.0.0", "fe80::1", "224.0.0.1", "not-an-ip"} {
+		if code, _, _ := h.run("--dns-record", "--ip", bad); code != ExitUsage {
+			t.Fatalf("--ip %s must be refused, got %d", bad, code)
+		}
+	}
+	// No Pi-hole here: nothing is changed and the record to add is shown.
+	if code, _, errOut := h.run("--dns-record"); code != ExitError || !strings.Contains(errOut, "add: 192.168.1.10 home.lan") {
+		t.Fatalf("--dns-record without Pi-hole: %d %q", code, errOut)
+	}
+	h.priv = false
+	if code, _, _ := h.run("--dns-record"); code != ExitError {
+		t.Fatal("--dns-record needs root")
+	}
+}

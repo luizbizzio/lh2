@@ -92,6 +92,21 @@ wait_for served_fp 127.0.0.1:443 pi.hole || fail "FTL does not serve HTTPS after
 sudo grep -q '"constraints": "compatibility"' /etc/local-https/config.json || fail "the certificate must stay in compatibility mode"
 verify_served 127.0.0.1:443 pi.hole "$CA" || fail "chain broken after the rollback"
 
+step "Local DNS record: added once, other records kept, no FTL restart"
+sudo pihole-FTL --config dns.hosts '["10.9.8.7 other.home.arpa"]' >/dev/null
+pid=$(mainpid pihole-FTL)
+sudo local-https --dns-record --name nas.home.arpa --ip 192.168.77.10 --yes | tee /tmp/dns.txt
+grep -q "nas.home.arpa resolves to 192.168.77.10 through Pi-hole" /tmp/dns.txt || fail "the record does not resolve"
+[ "$(dig +short @127.0.0.1 nas.home.arpa A)" = "192.168.77.10" ] || fail "dig does not see the record"
+[ "$(dig +short @127.0.0.1 other.home.arpa A)" = "10.9.8.7" ] || fail "an existing record was lost"
+[ "$(mainpid pihole-FTL)" = "$pid" ] || fail "FTL restarted for a DNS record"
+sudo local-https --dns-record --name nas.home.arpa --ip 192.168.77.10 --yes | grep -q "already has this record" || fail "the record must not be added twice"
+if sudo local-https --dns-record --name nas.home.arpa --ip 192.168.77.11 --yes > /tmp/dns2.txt 2>&1; then
+  cat /tmp/dns2.txt; fail "a different address for an existing name must be refused"
+fi
+[ "$(dig +short @127.0.0.1 nas.home.arpa A)" = "192.168.77.10" ] || fail "the user's record was changed"
+sudo pihole-FTL --config dns.hosts
+
 step "Purge reverts FTL to its own certificate"
 sudo local-https --uninstall --yes --purge-certs
 [ "$(sudo pihole-FTL --config webserver.tls.cert)" = "/etc/pihole/tls.pem" ] || fail "FTL still points at a deleted file"

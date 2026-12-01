@@ -106,9 +106,11 @@ both criticality variants.
 - [x] `/connect` Playwright tests in Chromium, Firefox and WebKit with network capture (`tests/browser/connect.mjs`, CI job "Website and /connect")
 - [x] `local-https --connect [--base <url>]`: link and, separately, the fingerprint; works with v1 roots
 - [x] QR evaluation: not shipped in 2.0 (ADR 0008)
-- [ ] AdGuard Home and Nginx integrations with real tests
+- [x] AdGuard Home integration (API over loopback, credentials never stored, hot reload by its file watcher, key written before the certificate); real v1.0.0 in CI
+- [x] Nginx integration (managed snippet, server blocks untouched, `nginx -t` before a graceful reload, rollback, purge refusal); real Nginx in CI
 - [ ] Multi-certificate UX
-- [ ] Optional local DNS records (Pi-hole, Technitium)
+- [x] Optional local DNS record for Pi-hole 6 (`--dns-record`: one record, others kept and re-checked, conflicts refused, no FTL restart); real Pi-hole 6 in CI
+- [ ] Technitium and AdGuard Home DNS records: not automated (credentials and zones); `--dns-record` prints the record to add (docs/integrations/dns-records.md)
 - [ ] Maintainer: manual iOS and Android pass of `/connect`, then approval to deploy the website
 
 ## Decisions log (beyond the ADRs)
@@ -129,6 +131,10 @@ both criticality variants.
 | 2026-12-01 | Pi-hole 5 is tested through a fixture (real Lighttpd, stub Pi-hole commands) | Pi-hole 5 is end of life and its installer now installs v6; everything Local HTTPS changes is real |
 | 2026-12-01 | `--new-hierarchy activate` deletes the v1 root key once everything is deployed | Nothing issues from it after activation; keeping it would only add risk |
 | 2026-12-01 | Pi-hole FTL: after a setting change, wait for FTL's own restart; restart the service only as a fallback | FTL restarts itself in place when `webserver.tls.*` changes; a `systemctl restart` right after it took about 60 s to stop FTL. Measured DNS gap: 1.5 s instead of about 60 s |
+| 2026-12-01 | `/connect` links use `/connect/` (trailing slash) and the page also reads links opened in the same tab (`hashchange`) | Avoids a redirect; a second link only changes the hash, which left the fragment in the address bar |
+| 2026-12-01 | AdGuard Home settings change only through its API; its YAML is read, never written | The API validates the pair and persists the setting; the current settings are sent back with only the needed changes, so unknown settings survive |
+| 2026-12-01 | Nginx server blocks are never edited; Local HTTPS writes a snippet the user includes | Editing arbitrary Nginx configuration safely is not possible in general; purge is refused while the snippet is included |
+| 2026-12-01 | AdGuard Home and Nginx are configured on new installations only | Migrated v1 installations keep v1's file set; they move to the new hierarchy first |
 
 ## Test evidence log
 

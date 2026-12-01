@@ -240,6 +240,9 @@ func (a *App) commands() []command {
 			spec: spec{flags: []string{"--report"}}, run: (*App).cmdDoctor},
 		{names: []string{"--update", "update"}, usage: "[--yes] [--check]", help: "Install a newer signed release (verified; downgrades refused; never automatic)",
 			spec: spec{flags: []string{"--check"}, lenient: true}, run: (*App).cmdUpdate},
+		{names: []string{"--dns-record", "dns-record"}, usage: "[--name <dns>] [--ip <address>] [--dry-run] [--yes]",
+			help: "Add a Pi-hole local DNS record for this host's name (other records are never changed)",
+			spec: spec{values: []string{"--name", "--ip"}}, run: (*App).cmdDNSRecord},
 		{names: []string{"--connect", "connect"}, usage: "[--base <url>]", help: "Print a link that installs the public Root CA on a phone or computer, and its fingerprint",
 			spec: spec{values: []string{"--base"}}, run: (*App).cmdConnect},
 	}
