@@ -114,6 +114,24 @@ expect_mode() {
   [ "$got" = "$2" ] || fail "$1 is '$got', expected '$2'"
 }
 
+# fetch_debs PKG...: download the candidate .deb of each package from the
+# Ubuntu archive mirrors (not the security host) and install them locally;
+# apt still resolves the other dependencies.
+fetch_debs() {
+  local dir f p m
+  dir=$(mktemp -d)
+  sudo apt-get update -qq || true
+  for p in "$@"; do
+    f=$(apt-cache show --no-all-versions "$p" | awk '/^Filename:/{print $2; exit}')
+    [ -n "$f" ] || return 1
+    for m in http://azure.archive.ubuntu.com/ubuntu http://archive.ubuntu.com/ubuntu http://ports.ubuntu.com/ubuntu-ports; do
+      curl -fsSL --retry 2 -o "$dir/$(basename "$f")" "$m/$f" && break
+    done
+    [ -s "$dir/$(basename "$f")" ] || return 1
+  done
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$dir"/*.deb >/dev/null
+}
+
 # install_pihole5_fixture: Pi-hole 5's web server side, reproduced with the
 # distribution's real Lighttpd and mod_openssl: the conf-enabled marker that
 # v1 and 2.0 detect, and stub `pihole` and `pihole-FTL` commands that report
@@ -122,18 +140,16 @@ expect_mode() {
 # HTTPS changes (lighttpd.conf, the PEM, the service) is real.
 install_pihole5_fixture() {
   # security.ubuntu.com repeatedly answered 503 for the newest Lighttpd
-  # build on CI runners. Retry, then fall back to the release pocket's
-  # build (same Lighttpd 1.4.74 with mod_openssl).
-  local ok=0 codename pkgs
-  codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+  # build on CI runners, and apt kept choosing it. On retry, fetch the same
+  # .deb files (same pool path) from the archive mirrors and install them.
+  local ok=0
   for attempt in 1 2 3; do
-    pkgs="lighttpd lighttpd-mod-openssl"
-    [ "$attempt" = 1 ] || pkgs="lighttpd/$codename lighttpd-mod-openssl/$codename"
-    # shellcheck disable=SC2086
-    if sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends $pkgs >/dev/null; then
-      ok=1; break
+    if [ "$attempt" = 1 ]; then
+      sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends lighttpd lighttpd-mod-openssl >/dev/null && { ok=1; break; }
+    else
+      fetch_debs lighttpd lighttpd-mod-openssl && { ok=1; break; }
     fi
-    echo "apt-get failed (attempt $attempt); retrying in 20 s with the $codename release packages"
+    echo "Lighttpd install failed (attempt $attempt); retrying in 20 s from the archive mirrors"
     sleep 20
   done
   [ "$ok" = 1 ] || fail "could not install Lighttpd"
