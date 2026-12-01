@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/buildinfo"
+	"github.com/luizbizzio/local-https/internal/ca"
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/pki"
@@ -30,6 +31,9 @@ type caReport struct {
 	KeyOnline *bool    `json:"key_online,omitempty"`
 	ScopeDNS  []string `json:"scope_dns,omitempty"`
 	ScopeIP   []string `json:"scope_ip,omitempty"`
+	// KeyBackup is the last verified backup holding the root key.
+	KeyBackup *state.BackupRecord `json:"key_backup,omitempty"`
+	OfflineAt time.Time           `json:"offline_since,omitzero"`
 }
 
 type certReport struct {
@@ -136,6 +140,17 @@ func (a *App) statusV2(r *statusReport, cfg *config.Config, now time.Time) {
 		st = state.New(now)
 	}
 	r.InstalledAt, r.LastRunAt = st.InstalledAt, st.LastRunAt
+	if r.Root != nil {
+		r.Root.KeyBackup, r.Root.OfflineAt = st.RootBackup, st.RootOfflineAt
+		if st.RootBackup == nil && r.Root.KeyOnline != nil && *r.Root.KeyOnline {
+			r.Warnings = append(r.Warnings, "No verified backup of the Root CA key exists. Make one: local-https --backup-root")
+		}
+	}
+	if r.Intermediate != nil && r.Root != nil && r.Root.KeyOnline != nil && !*r.Root.KeyOnline {
+		if left := r.Intermediate.NotAfter.Sub(now); left < ca.IntermediateRenewBefore {
+			r.Warnings = append(r.Warnings, fmt.Sprintf("The intermediate CA expires in %d days and the root key is offline: run local-https --renew-intermediate --root-backup FILE", int(left.Hours()/24)))
+		}
+	}
 	e := &renewal.Engine{Paths: a.Paths, Cfg: cfg, State: st, Issuer: is, Now: now, ReadOnly: true}
 	host := a.discoverHost(context.Background(), false)
 	for i := range cfg.Certificates {
@@ -197,8 +212,15 @@ func (a *App) printStatus(r statusReport) {
 			u.KV("Private key", "unknown (run as root to check)")
 		case *r.Root.KeyOnline:
 			u.KV("Private key", "ONLINE on this host")
+		case !r.Root.OfflineAt.IsZero():
+			u.KV("Private key", "OFFLINE since "+r.Root.OfflineAt.UTC().Format("2006-01-02"))
 		default:
 			u.KV("Private key", "OFFLINE (not on this host)")
+		}
+		if b := r.Root.KeyBackup; b != nil {
+			u.KV("Key backup", "verified "+b.At.UTC().Format("2006-01-02")+" ("+b.Path+")")
+		} else if r.Root.KeyOnline != nil {
+			u.KV("Key backup", "none recorded")
 		}
 	}
 	if r.Intermediate != nil {

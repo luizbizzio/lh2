@@ -8,6 +8,7 @@ package keystore
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -116,5 +117,35 @@ func TestFileKeyLifecycle(t *testing.T) {
 	}
 	if strings.Contains(k.String(), "PRIVATE") {
 		t.Fatal("String must not reveal key material")
+	}
+}
+
+func TestCreateNewFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "backup.age")
+	if err := CreateNewFile(p, []byte("one"), -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateNewFile(p, []byte("two"), -1, -1); !errors.Is(err, ErrExists) {
+		t.Fatalf("an existing file must never be replaced: %v", err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "one" {
+		t.Fatalf("content changed: %q", b)
+	}
+	if runtime.GOOS != "windows" {
+		fi, _ := os.Stat(p)
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("mode %v", fi.Mode().Perm())
+		}
+		link := filepath.Join(dir, "link.age")
+		if err := os.Symlink(filepath.Join(dir, "target"), link); err != nil {
+			t.Fatal(err)
+		}
+		if err := CreateNewFile(link, []byte("x"), -1, -1); err == nil {
+			t.Fatal("a dangling symlink must not be followed")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "target")); !os.IsNotExist(err) {
+			t.Fatal("symlink target was created")
+		}
 	}
 }

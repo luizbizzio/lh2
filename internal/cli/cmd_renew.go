@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/luizbizzio/local-https/internal/backup"
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/formats"
@@ -164,10 +165,24 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 	if lerr != nil {
 		a.ui.Warn("%v. Old keys and certificates will not be reused or restored until this is resolved (see --doctor).", lerr)
 	}
+	// Never sign with a CA recorded as compromised (checked before the
+	// root may sign a new intermediate below).
+	if root, err := a.store().LoadRoot(cfg.Profile); err == nil && led != nil {
+		if err := backup.CheckCert(led, root); err != nil {
+			a.ui.Error("The Root CA is recorded as compromised (%v). Nothing was issued. Run: local-https --recover --root", err)
+			return ExitError
+		}
+	}
 	is, ist, err := a.store().Issuer(cfg, now, !dry)
 	if err != nil {
 		a.ui.Error("issuer: %v", err)
 		return ExitError
+	}
+	if led != nil && is.Cert != is.Root {
+		if err := backup.CheckCert(led, is.Cert); err != nil {
+			a.ui.Error("The intermediate CA is recorded as compromised (%v). Nothing was issued. Run: local-https --recover --intermediate", err)
+			return ExitError
+		}
 	}
 	if ist.Reissued {
 		a.ui.OK("Intermediate CA renewed (%s).", ist.Reason)

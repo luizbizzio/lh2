@@ -48,6 +48,21 @@ type State struct {
 	Journal map[string]*Txn `json:"journal,omitempty"`
 	// Failures drives bounded exponential backoff per certificate.
 	Failures map[string]*Failure `json:"failures,omitempty"`
+	// RootBackup is the last verified Root CA key backup; LastBackup the
+	// last verified full backup. Both are shown by --status and --doctor.
+	RootBackup *BackupRecord `json:"root_backup,omitempty"`
+	LastBackup *BackupRecord `json:"last_backup,omitempty"`
+	// RootOfflineAt is when the root key was removed by --offline-root.
+	RootOfflineAt time.Time `json:"root_offline_at,omitzero"`
+}
+
+// BackupRecord describes a backup file this host wrote and verified.
+type BackupRecord struct {
+	At              time.Time `json:"at"`
+	Path            string    `json:"path"`
+	SHA256          string    `json:"sha256"`
+	RootFingerprint string    `json:"root_fingerprint_sha256"`
+	IncludesRootKey bool      `json:"includes_root_key"`
 }
 
 // Failure records consecutive failed attempts for one certificate.

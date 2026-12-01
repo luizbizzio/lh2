@@ -25,8 +25,9 @@ const rootOnlineNotice = `Root CA key: ONLINE. The Root CA private key is stored
 root-only file. Anyone who gains root access to this host can copy it and
 issue certificates that your devices will trust for ANY website or IP
 address. The intermediate CA's name constraints do NOT limit the root key.
-Keep this host secure. An encrypted root backup and a guided offline-root
-workflow are planned for a later development build of 2.0.`
+Keep this host secure. Make an encrypted copy of the key with
+"local-https --backup-root", and take it off this host entirely with
+"local-https --offline-root" (see docs/security/root-key.md).`
 
 func (a *App) cmdInstall(o *opts) int {
 	if !a.requirePrivileged() {
@@ -170,8 +171,32 @@ func (a *App) cmdInstall(o *opts) int {
 	if code := a.configureIntegrations(context.Background(), cfg, o); code != ExitOK {
 		return code
 	}
+	a.offerRootBackup(cfg)
 	a.ui.OK("Done.")
 	return ExitOK
+}
+
+// offerRootBackup offers an encrypted Root CA key backup right after a
+// new installation (interactive only); non-interactive installations get
+// the reminder from --status and --doctor.
+func (a *App) offerRootBackup(cfg *config.Config) {
+	if !a.ui.interactive {
+		a.ui.Info("Make an encrypted backup of the Root CA key: local-https --backup-root")
+		return
+	}
+	a.ui.Println("")
+	a.ui.Step("Root CA key backup")
+	a.ui.Println("If this host is lost, the backup lets you keep the root your devices trust.")
+	if !a.ui.Confirm("Write an encrypted backup of the Root CA key now?", true) {
+		a.ui.Info("You can do it later: local-https --backup-root")
+		return
+	}
+	a.withLock(func() int {
+		if rec, _ := a.backupRoot(cfg, &opts{values: map[string][]string{}, flags: map[string]bool{}}); rec != nil {
+			a.printRootBackupAdvice(rec)
+		}
+		return ExitOK
+	})
 }
 
 // parseOutput parses "<format>:<path>". The first colon separates them, so
