@@ -16,7 +16,7 @@ actually executed, with where they ran.
 | 1 | Core: buildinfo, keystore, PKI, formats, config, state, discovery, lock, CLI basics, manual targets | done (gate met, CI run 46519158964) |
 | 2 | Migration, Pi-hole/Lighttpd/Technitium/Tailscale, renewal, deploy transactions, scheduler, doctor, recover, backup/restore, ledger, root backup/offline root, browser name-constraint matrix, strict/compatibility modes (ADR 0012) | in progress (see checklist) |
 | 3 | Windows/macOS/FreeBSD adapters, installers + `lh-verify`, updater, release tooling (no publishing), Docker | implemented (see checklist); signing keys to be generated offline by the maintainer |
-| 4 | Extra integrations, multi-cert UX, optional DNS records, website + `/connect` | in progress (see checklist) |
+| 4 | Extra integrations, multi-cert UX, optional DNS records, website + `/connect` | implemented, gate met (CI 46740363610, integration 46740363368); manual phone pass and website deploy wait for the maintainer |
 | 5 | Security review, regression, docs, readiness report | not started |
 
 ## Phase 0 checklist
@@ -163,6 +163,13 @@ Format: date, where (local Windows / CI run URL), what ran, result.
   - findings fixed on the way: v1's first-install block layout was treated as drift; v1 itself restarts FTL about 60 s after FTL's own restart, measured on its install.
 
 - 2026-12-01, integration run 46687764324: install.ps1 under Windows PowerShell 5.1 and 7, including `--update` replacing the running executable; install.sh on macOS with LibreSSL and with lh-verify; real launchd daemon and Windows Task Scheduler task created and removed; all service and migration jobs green.
+
+- 2026-12-01, CI run 46740363610 and integration run 46740363368 (all 20 integration jobs green):
+  - `/connect` in the pinned Playwright 1.65.1 image: Chromium 159.0.8154.6, Firefox 159.0 and WebKit 27.2 pass all 153 checks, including the network capture;
+  - real AdGuard Home v1.0.0: API configuration with at most 0.2 s of DNS interruption, two forced renewals served without a restart (same MainPID), no-op renewal, doctor, purge warning;
+  - real Nginx 1.24.0 (Ubuntu): the installation leaves the loaded configuration unchanged; renewal is a graceful reload (same master PID); with a broken configuration the renewal fails with the `nginx -t` error, the files are restored and the old certificate stays served; purge is refused while the snippet is included;
+  - real Pi-hole 6: `--dns-record` adds a record next to an existing one (both answered by `dig`), FTL is not restarted, a second run changes nothing, a conflicting address is refused.
+- 2026-12-01, CI findings fixed on the way: `go run staticcheck` with GOOS=js built staticcheck for WebAssembly; Playwright's `request.allHeaders()` never resolved in WebKit for some requests (now bounded); WebKit did not report `load` for a second page in one context; apt stalled while installing browser packages on the runner (the job now uses the official image); a `| grep -q` under pipefail (SIGPIPE).
 
 ## How to resume
 

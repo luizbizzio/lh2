@@ -50,4 +50,9 @@ with device tests after 2.0.
   capture of every request in the browser context: GET only, same origin, a
   fixed asset list, no query strings, nothing after parsing, and no 16-character
   piece of the certificate (base64, base64url, hex) or of the fingerprint in
-  any URL, header or body.
+  any URL, header or body. A link opened in a tab already on `/connect/`
+  (only the hash changes) is read and removed as well, with no request.
+- First green run: CI 46740363610 (2026-12-01), Chromium 159.0.8154.6,
+  Firefox 159.0 and WebKit 27.2 (Playwright 1.65.1 image), 153 checks.
+- Not yet tested: Safari on iOS and Chrome on Android on real devices
+  (required before the site is deployed).

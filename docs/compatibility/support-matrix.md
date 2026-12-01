@@ -58,6 +58,6 @@ See [name-constraints.md](name-constraints.md). Phones are tested by hand with
 
 | Browser | Evidence |
 |---|---|
-| Chromium, Firefox, WebKit (Playwright, Linux) | CI job "Website and /connect" on every push |
+| Chromium 159, Firefox 159, WebKit 27.2 (Playwright 1.65.1, Linux) | CI job "Website and /connect" on every push (153 checks, including the network capture) |
 | Safari on iOS, Chrome on Android | Not yet tested on real devices (required before the site is deployed) |
 | Browsers without WebAssembly (before Chrome 95, Firefox 102, Safari 16) | Shown a message and the `--export-ca` path |
