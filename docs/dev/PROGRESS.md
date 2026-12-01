@@ -118,6 +118,12 @@ Format: date, where (local Windows / CI run URL), what ran, result.
 - 2026-12-01, local Windows 11: `go test ./...` (20 packages with tests) pass, including backup/restore with compromised material, interrupted restore rollback, offline root lifecycle, recovery, doctor, and both security modes end to end.
 
 - 2026-12-01, integration run 46667785755 (all 11 jobs green) and CI run 46667785997: real Pi-hole 6.9 with both modes. Without approval, Pi-hole keeps its own certificate. With `--compatibility-mode`, FTL serves the non-critical compatibility chain while the strict intermediate stays critical. `--strict-mode` was refused by FTL and rolled back, and FTL kept serving the previous certificate. Measured DNS gaps: 1.5 s for the first deployment (FTL's own restart), 2.0 s and 1.9 s for service restarts. FTL development vDev-33ad755 (OpenSSL 4.0.0) serves strict chains.
+- 2026-12-01, integration run 46678665648 (all 12 jobs green), CI run 46678665892:
+  - real v1.1.2 → 2.0 migration on Lighttpd (Pi-hole 5 layout): adoption changes nothing; a forced renewal keeps v1's block byte for byte;
+  - after both real migrations, the move to the new hierarchy: Lighttpd ends up strict, and Pi-hole FTL lands in compatibility mode with explicit approval (activation stops without it);
+  - Lighttpd new installation, including the rollback when port 443 is taken;
+  - measured DNS gaps on Pi-hole 6: 2.2 s for a renewal, 1.5 s for the move (FTL's own restart);
+  - findings fixed on the way: v1's first-install block layout was treated as drift; v1 itself restarts FTL about 60 s after FTL's own restart, measured on its install.
 
 ## How to resume
 
