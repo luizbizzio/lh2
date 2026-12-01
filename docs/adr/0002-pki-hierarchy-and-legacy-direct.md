@@ -30,7 +30,7 @@ parties enforce it. Replacing a trusted root silently is forbidden.
 - The imported v1 root signs leaves directly. The root certificate, key and fingerprint are kept byte-for-byte.
 - v1 leaf profile: CN = hostname, v1 SAN order, KU digitalSignature, EKU serverAuth. v2 additionally adds AKI/SKI, random serials and a 1-hour `NotBefore` backdate.
 - The PFX chain stays leaf + root, as in v1.
-- Moving to the new hierarchy is an explicit, documented opt-in (`--configure --new-hierarchy`). It creates a new root that users must trust; both roots coexist until the user retires the old one.
+- Moving to the new hierarchy is an explicit, documented opt-in (`--new-hierarchy`, then `--new-hierarchy activate`; ADR 0013). It creates a new root that users must trust first; both roots coexist on devices until the user removes the old one, and the old root key is deleted at activation.
 
 ## Consequences
 - Migrated installs keep the root key online and have no name constraints. The threat model states this.

@@ -68,13 +68,15 @@ type statusReport struct {
 	Intermediate *caReport `json:"intermediate_ca,omitempty"`
 	// SecurityMode describes strict or compatibility mode (ADR 0012) or
 	// legacy-direct issuance.
-	SecurityMode string            `json:"security_mode,omitempty"`
-	Compat       *caReport         `json:"compatibility_intermediate_ca,omitempty"`
-	Certificates []certReport      `json:"certificates"`
-	InstalledAt  time.Time         `json:"installed_at,omitzero"`
-	LastRunAt    time.Time         `json:"last_run_at,omitzero"`
-	LegacyState  map[string]string `json:"legacy_state,omitempty"`
-	Warnings     []string          `json:"warnings,omitempty"`
+	SecurityMode string `json:"security_mode,omitempty"`
+	// HierarchyMove describes a move from the v1 root (ADR 0013).
+	HierarchyMove string            `json:"hierarchy_move,omitempty"`
+	Compat        *caReport         `json:"compatibility_intermediate_ca,omitempty"`
+	Certificates  []certReport      `json:"certificates"`
+	InstalledAt   time.Time         `json:"installed_at,omitzero"`
+	LastRunAt     time.Time         `json:"last_run_at,omitzero"`
+	LegacyState   map[string]string `json:"legacy_state,omitempty"`
+	Warnings      []string          `json:"warnings,omitempty"`
 }
 
 func (a *App) cmdStatus(*opts) int {
@@ -170,6 +172,17 @@ func (a *App) statusV2(r *statusReport, cfg *config.Config, now time.Time) {
 		st = state.New(now)
 	}
 	r.InstalledAt, r.LastRunAt = st.InstalledAt, st.LastRunAt
+	switch mv := st.HierarchyMove; {
+	case cfg.Profile == config.ProfileLegacyV1:
+		if nr, err := store.LoadRoot(config.ProfileStandard); err == nil {
+			r.HierarchyMove = "new hierarchy prepared (new root " + pki.FingerprintColon(nr) + "); install it on every device, then run: local-https --new-hierarchy activate"
+		}
+	case mv != nil && mv.ActivatedAt.IsZero():
+		r.HierarchyMove = "activation did not finish; run: local-https --new-hierarchy activate"
+		r.Warnings = append(r.Warnings, r.HierarchyMove)
+	case mv != nil && mv.OldRootSHA256 != "":
+		r.HierarchyMove = "moved from the v1 root on " + mv.ActivatedAt.UTC().Format("2006-01-02") + "; remove the v1 root (SHA-256 " + colonHex(mv.OldRootSHA256) + ") from your devices"
+	}
 	if r.Root != nil {
 		r.Root.KeyBackup, r.Root.OfflineAt = st.RootBackup, st.RootOfflineAt
 		if st.RootBackup == nil && r.Root.KeyOnline != nil && *r.Root.KeyOnline {
@@ -276,6 +289,9 @@ func (a *App) printStatus(r statusReport) {
 	if r.SecurityMode != "" {
 		u.Section("Security mode")
 		u.Println(r.SecurityMode)
+		if r.HierarchyMove != "" {
+			u.Println(r.HierarchyMove)
+		}
 	}
 	if len(r.LegacyState) > 0 {
 		u.Section("State (v1)")

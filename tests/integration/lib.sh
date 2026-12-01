@@ -121,8 +121,16 @@ expect_mode() {
 # installer now installs v6, so the stubs stand in for it; everything Local
 # HTTPS changes (lighttpd.conf, the PEM, the service) is real.
 install_pihole5_fixture() {
-  sudo apt-get update -qq
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lighttpd lighttpd-mod-openssl >/dev/null
+  # Package mirrors occasionally refuse connections on CI runners; retry.
+  local ok=0
+  for attempt in 1 2 3; do
+    if sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lighttpd lighttpd-mod-openssl >/dev/null; then
+      ok=1; break
+    fi
+    echo "apt-get failed (attempt $attempt); retrying in 20 s"
+    sleep 20
+  done
+  [ "$ok" = 1 ] || fail "could not install Lighttpd"
   printf '# Pi-hole 5 admin interface (test fixture)\n' | sudo tee /etc/lighttpd/conf-available/15-pihole-admin.conf >/dev/null
   sudo ln -sf ../conf-available/15-pihole-admin.conf /etc/lighttpd/conf-enabled/15-pihole-admin.conf
   sudo mkdir -p /var/www/html/admin

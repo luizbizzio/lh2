@@ -54,6 +54,7 @@ type finding struct {
 
 type doctor struct {
 	a        *App
+	st       *state.State
 	findings []finding
 	// sensitive values masked by --report (host names, domains, addresses).
 	sensitive []string
@@ -186,6 +187,7 @@ func (d *doctor) run(ctx context.Context) {
 		}
 		st = state.New(now)
 	}
+	d.st = st
 	if err := renewal.CheckClock(now, st.LastRunAt, buildinfo.BuildTime()); err != nil {
 		d.add("Clock", sevFail, err.Error(), "fix the system time (NTP); renewals are refused until then")
 	} else {
@@ -565,8 +567,19 @@ func (d *doctor) checkNetwork(ctx context.Context, cfg *config.Config) {
 // used, must be non-critical and exactly as narrow as its certificates.
 func (d *doctor) checkModes(ctx context.Context, cfg *config.Config, store ca.Store, root *x509.Certificate, led *ledger.Ledger, now time.Time) {
 	if cfg.Profile != config.ProfileStandard {
-		d.add("Security mode", sevInfo, "legacy-direct (migrated v1): the root signs certificates and there are no name constraints", "")
+		d.add("Security mode", sevInfo, "legacy-direct (migrated v1): the root signs certificates and there are no name constraints",
+			"optional: local-https --new-hierarchy (a new root with a name-constrained intermediate; see docs/migration/new-hierarchy.md)")
+		if r, err := store.LoadRoot(config.ProfileStandard); err == nil {
+			d.add("New hierarchy", sevInfo, "prepared (new root "+pki.FingerprintColon(r)+"); certificates still come from the v1 root",
+				"once every device trusts the new root: local-https --new-hierarchy activate")
+		}
 		return
+	}
+	if mv := d.st.HierarchyMove; mv != nil && mv.ActivatedAt.IsZero() {
+		d.add("New hierarchy", sevWarn, "activation did not finish; some certificates may still come from the v1 root", "local-https --new-hierarchy activate")
+	} else if mv != nil && mv.OldRootSHA256 != "" {
+		d.add("New hierarchy", sevInfo, "moved from the v1 root on "+mv.ActivatedAt.UTC().Format("2006-01-02"),
+			"remove the v1 root (SHA-256 "+colonHex(mv.OldRootSHA256)+") from your devices if you have not yet")
 	}
 	ids := cfg.CompatibilityIDs()
 	if inter, err := store.CurrentIntermediate(); err == nil && !inter.PermittedDNSDomainsCritical {

@@ -54,6 +54,18 @@ type State struct {
 	LastBackup *BackupRecord `json:"last_backup,omitempty"`
 	// RootOfflineAt is when the root key was removed by --offline-root.
 	RootOfflineAt time.Time `json:"root_offline_at,omitzero"`
+	// HierarchyMove tracks a migrated v1 installation moving to the new
+	// hierarchy (--new-hierarchy, ADR 0013).
+	HierarchyMove *HierarchyMove `json:"hierarchy_move,omitempty"`
+}
+
+// HierarchyMove records the steps of moving from the v1 root to a new
+// root and intermediate.
+type HierarchyMove struct {
+	PreparedAt    time.Time `json:"prepared_at"`
+	NewRootSHA256 string    `json:"new_root_sha256"`
+	OldRootSHA256 string    `json:"old_root_sha256,omitempty"`
+	ActivatedAt   time.Time `json:"activated_at,omitzero"`
 }
 
 // BackupRecord describes a backup file this host wrote and verified.

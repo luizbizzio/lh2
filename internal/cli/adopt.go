@@ -118,7 +118,9 @@ func firstNonEmpty(s ...string) string {
 // writeLegacyEnv keeps v1's state.env and installed marker up to date for
 // migrated installations, so scripts that read them keep working.
 func (a *App) writeLegacyEnv(cfg *config.Config, st *state.State, renewed bool, now time.Time) {
-	if cfg.Profile != config.ProfileLegacyV1 {
+	// Also after a move to the new hierarchy: the v1 file set (and the
+	// scripts reading state.env) stays.
+	if c := cfg.Find(migration.LegacyCertID); c == nil || c.Kind != config.KindLegacyV1 {
 		return
 	}
 	vals := map[string]string{}

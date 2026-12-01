@@ -68,3 +68,23 @@ for f in rootCA.crt rootCA.key server.crt server.key server.pem server.pfx .pfx-
 done
 sudo local-https --renew | grep -q "No renewal needed" || fail "no-op renewal expected"
 echo "PASS: v1.1.2 to 2.0 migration on Lighttpd"
+
+step "Move to the new hierarchy: prepare changes nothing that is served"
+fp=$(served_fp 127.0.0.1:443 pi.hole)
+sudo local-https --new-hierarchy
+NEWCA=/etc/local-https/rootCA.crt
+sudo test -f "$NEWCA" || fail "the new root was not written"
+[ "$(served_fp 127.0.0.1:443 pi.hole)" = "$fp" ] || fail "prepare must not change the served certificate"
+sudo local-https --status | grep -q "new hierarchy prepared" || fail "status must show the prepared move"
+
+step "Activate: strict chain to the new root, same Lighttpd block"
+sudo local-https --new-hierarchy activate --yes
+verify_served 127.0.0.1:443 pi.hole "$NEWCA" || fail "Lighttpd must serve a chain to the new root"
+served_intermediate 127.0.0.1:443 pi.hole > /tmp/inter.pem
+openssl x509 -in /tmp/inter.pem -noout -text | grep -q "X509v3 Name Constraints: critical" || fail "the v1 file set must use the strict intermediate"
+sudo test ! -e "$DIR/rootCA.key" || fail "the v1 root key must be deleted"
+sudo awk '/# BEGIN local-https/,/# END local-https/' "$CONF" | diff -u /tmp/v1-block.txt - || fail "the Lighttpd block changed"
+systemctl cat local-https-renew.timer | grep -q "03,15:00" || fail "the twice-daily timer must replace v1's"
+sudo local-https --doctor || fail "doctor reports a problem after the move"
+sudo local-https --renew | grep -q "No renewal needed" || fail "no-op renewal expected after the move"
+echo "PASS: move to the new hierarchy on Lighttpd"

@@ -69,9 +69,11 @@ Phase 1 gate: CI green on Linux, macOS and Windows (run 46519158964) including r
 - [x] Strict and compatibility modes (ADR 0012): separate narrow non-critical intermediate, explicit opt-in, detection of FTL with mbed TLS, `--strict-mode` with rollback, status/doctor, backup/restore/recovery of both lines
 - [x] CI integration workflow: real v1.1.2 install and migration with crash recovery, real Pi-hole 6, real Technitium, root/ACL tests, FTL criticality (stable and development)
 - [ ] v1 `--update` path end to end (needs the Phase 3 installer)
-- [ ] Real Lighttpd (Pi-hole 5) fixture
+- [x] Real Lighttpd on Pi-hole 5's layout (Ubuntu's Lighttpd and mod_openssl, stub pihole/pihole-FTL v5): new install, rollback when port 443 is taken, purge; real v1.1.2 migration on that layout with v1's block kept byte for byte
+- [x] Move from the v1 root to the new hierarchy (ADR 0013): `--new-hierarchy`, then `--new-hierarchy activate`; integration-tested after both real v1 migrations
 - [x] Browser name-constraint matrix (Playwright Chromium/Firefox/WebKit on Linux; Chrome/Edge on Windows; Chrome/WebKit on macOS), both criticality variants
-- [ ] Manual device checklist (iOS, Android) prepared for the maintainer
+- [x] Manual device checklist (iOS, Android) prepared for the maintainer: `docs/compatibility/device-checklist.md` with `local-https --selftest-server`
+- [ ] Manual device results recorded (maintainer)
 
 Phase 2 gate (revised with ADR 0012): green CI and integration runs covering the
 v1 migration, both security modes on a real Pi-hole (including the strict-mode
@@ -93,6 +95,8 @@ both criticality variants.
 | 2026-12-01 | Full backups include the root key when it is online (`--exclude-root` to leave it out) | A backup that cannot rebuild the CA forces every device to re-trust a new root after a host loss; the file is encrypted and treated like the key |
 | 2026-12-01 | `--recover --intermediate` and `--recover --root` reissue every certificate | Certificates signed by a replaced CA must not stay deployed |
 | 2026-12-01 | Encrypted backups may be written into an administrator's own directory and are handed to `SUDO_UID` | They must be copied off the host without root; `CreateNewFile` never follows or replaces an existing path |
+| 2026-12-01 | Pi-hole 5 is tested through a fixture (real Lighttpd, stub Pi-hole commands) | Pi-hole 5 is end of life and its installer now installs v6; everything Local HTTPS changes is real |
+| 2026-12-01 | `--new-hierarchy activate` deletes the v1 root key once everything is deployed | Nothing issues from it after activation; keeping it would only add risk |
 | 2026-12-01 | Pi-hole FTL: after a setting change, wait for FTL's own restart; restart the service only as a fallback | FTL restarts itself in place when `webserver.tls.*` changes; a `systemctl restart` right after it took about 60 s to stop FTL. Measured DNS gap: 1.5 s instead of about 60 s |
 
 ## Test evidence log

@@ -126,6 +126,11 @@ func (a *App) cmdPrintPFXPass(o *opts) int {
 			id = pfx[0]
 		}
 		path = a.Paths.SecretFile(id)
+		if c := in.cfg.Find(id); c != nil && c.Kind == config.KindLegacyV1 {
+			// The v1 file set keeps v1's password file (also after a move
+			// to the new hierarchy).
+			path = a.Paths.Legacy(platform.LegacyPFXPass)
+		}
 	}
 	b, err := keystore.ReadFileSafe(path, 4096)
 	if err != nil || len(b) == 0 {

@@ -90,3 +90,20 @@ done
 systemctl is-enabled --quiet local-https-renew.timer || fail "v1 timer must be kept"
 sudo local-https --renew | grep -q "No renewal needed" || fail "no-op renewal expected"
 echo "PASS: v1.1.2 migration"
+
+step "Move to the new hierarchy (Pi-hole FTL needs compatibility mode)"
+sudo local-https --new-hierarchy
+NEWCA=/etc/local-https/rootCA.crt
+if sudo local-https --new-hierarchy activate --yes; then fail "activation must stop without approving compatibility mode for FTL"; fi
+sudo grep -q '"profile": "legacy-v1"' /etc/local-https/config.json || fail "a stopped activation must change nothing"
+sudo local-https --new-hierarchy activate --yes --compatibility-mode | tee /tmp/activate.txt
+[ "$(sudo pihole-FTL --config webserver.tls.cert)" = "/etc/local-https/deploy/pihole/tls.pem" ] || fail "FTL must get its own certificate"
+verify_served 127.0.0.1:443 pi.hole "$NEWCA" || fail "FTL must serve a chain to the new root"
+served_intermediate 127.0.0.1:443 pi.hole > /tmp/inter.pem
+openssl x509 -in /tmp/inter.pem -noout -subject | grep -q "Compatibility" || fail "FTL must use the compatibility intermediate"
+strict=$(sudo sh -c 'ls /etc/local-https/ca/intermediate-*.crt' | head -1)
+sudo openssl x509 -in "$strict" -noout -text | grep -q "X509v3 Name Constraints: critical" || fail "the strict intermediate must stay critical"
+sudo test ! -e "$DIR/rootCA.key" || fail "the v1 root key must be deleted"
+sudo openssl pkcs12 -in "$DIR/server.pfx" -passin "file:$DIR/.pfx-pass" -nokeys -noout || fail "server.pfx must still open with v1's password"
+sudo local-https --doctor || fail "doctor reports a problem after the move"
+echo "PASS: move to the new hierarchy with Pi-hole FTL"
