@@ -61,7 +61,7 @@ NEW_FP=$(file_fp "$DIR/server.crt")
 verify_served 127.0.0.1:443 pi.hole "$DIR/rootCA.crt" || fail "renewed certificate does not verify against the v1 root"
 [ "$(file_fp "$DIR/rootCA.crt")" = "$ROOT_FP" ] || fail "root changed"
 sudo awk '/# BEGIN local-https/,/# END local-https/' "$CONF" | diff -u /tmp/v1-block.txt - || fail "2.0 rewrote v1's Lighttpd block"
-grep "^$CONF " /tmp/v1-files.sha | sudo sha256sum -c - || fail "lighttpd.conf changed"
+grep " $CONF\$" /tmp/v1-files.sha | sudo sha256sum -c - || fail "lighttpd.conf changed"
 for f in rootCA.crt rootCA.key server.crt server.key server.pem server.pfx .pfx-pass; do
   want=$(grep "^$DIR/$f " /tmp/v1-modes.txt | awk '{print $2" "$3}' || true)
   [ -z "$want" ] || expect_mode "$DIR/$f" "$want"
