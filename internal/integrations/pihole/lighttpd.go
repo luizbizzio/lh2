@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,6 +102,12 @@ func Render(conf []byte, block string) ([]byte, error) {
 		if j < i {
 			return nil, errors.New("END marker appears before BEGIN marker; fix the file manually")
 		}
+		// v1 writes the block with a blank line before END on first install
+		// and without it on updates. Keep an equivalent block byte for byte,
+		// so a migrated installation is not rewritten (or restarted).
+		if sameBlock(s[i+len(BeginMarker):j], block) {
+			return []byte(s), nil
+		}
 		s = s[:i] + section + s[j+len(EndMarker):]
 	} else {
 		if !strings.HasSuffix(s, "\n") {
@@ -109,6 +116,21 @@ func Render(conf []byte, block string) ([]byte, error) {
 		s += "\n" + section + "\n"
 	}
 	return []byte(s), nil
+}
+
+// sameBlock compares block contents ignoring blank lines and trailing
+// whitespace, which do not change Lighttpd's configuration.
+func sameBlock(a, b string) bool {
+	norm := func(s string) []string {
+		var out []string
+		for _, l := range strings.Split(s, "\n") {
+			if l = strings.TrimRight(l, " \t\r"); l != "" {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	return slices.Equal(norm(a), norm(b))
 }
 
 // Remove deletes the local-https block (uninstall), keeping everything else.

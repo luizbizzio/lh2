@@ -127,7 +127,11 @@ install_pihole5_fixture() {
     if sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lighttpd lighttpd-mod-openssl >/dev/null; then
       ok=1; break
     fi
-    echo "apt-get failed (attempt $attempt); retrying in 20 s"
+    echo "apt-get failed (attempt $attempt); retrying in 20 s via the runner's archive mirror"
+    # security.ubuntu.com refused connections repeatedly on CI; the
+    # archive mirror carries the same -security pocket.
+    sudo sed -i -E 's#https?://security\.ubuntu\.com/ubuntu#http://azure.archive.ubuntu.com/ubuntu#g' \
+      /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
     sleep 20
   done
   [ "$ok" = 1 ] || fail "could not install Lighttpd"
