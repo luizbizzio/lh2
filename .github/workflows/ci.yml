@@ -80,7 +80,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # The arm64 runners make Linux and Windows arm64 core-tested on real
+        # hardware, not only cross-compiled.
+        os: [ubuntu-latest, windows-latest, macos-latest, ubuntu-24.04-arm, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +105,7 @@ jobs:
       # Independent relying parties. Trust is passed per invocation; nothing is
       # installed into a system trust store.
       - name: "Relying-party tests (Linux: OpenSSL, NSS, .NET)"
-        if: runner.os == 'Linux'
+        if: matrix.os == 'ubuntu-latest'
         shell: bash
         run: |
           sudo apt-get install -y --no-install-recommends libnss3-tools >/dev/null
@@ -115,7 +117,7 @@ jobs:
           LOCAL_HTTPS_TEST_NC_NONCRITICAL=1 LOCAL_HTTPS_TEST_OPENSSL=1 LOCAL_HTTPS_TEST_NSS=1 LOCAL_HTTPS_TEST_DOTNET=1 \
             go test -count=1 -v ./internal/pki/
       - name: Relying-party tests (Windows chain engine via .NET)
-        if: runner.os == 'Windows'
+        if: matrix.os == 'windows-latest'
         shell: bash
         run: |
           pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); [System.Environment]::Version.ToString()'
