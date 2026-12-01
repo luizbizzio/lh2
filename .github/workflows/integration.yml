@@ -26,6 +26,7 @@ jobs:
   root-permissions:
     name: Root ownership and modes (Linux)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +47,7 @@ jobs:
   admin-acls:
     name: Production ACLs (Windows, elevated)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,6 +65,7 @@ jobs:
   launchd-macos:
     name: launchd schedule (macOS, root)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,6 +81,7 @@ jobs:
   pihole:
     name: Pi-hole 6 (FTL)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,6 +102,7 @@ jobs:
   pihole-nc:
     name: Pi-hole FTL (${{ matrix.ftl }}) and name-constraint criticality
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     # The development branch is tracked, not required (ADR 0012).
     continue-on-error: ${{ matrix.ftl != 'stable' }}
     strategy:
@@ -123,6 +128,7 @@ jobs:
   technitium:
     name: Technitium DNS Server
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -139,6 +145,7 @@ jobs:
   adguard:
     name: AdGuard Home
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,6 +162,7 @@ jobs:
   nginx:
     name: Nginx
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,6 +179,7 @@ jobs:
   lighttpd:
     name: Lighttpd (Pi-hole 5 layout)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,6 +199,7 @@ jobs:
   migration-v1-lighttpd:
     name: Real v1.1.2 to 2.0 migration (Lighttpd)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -210,6 +220,7 @@ jobs:
   migration-v1-update:
     name: v1.1.2's own --update installs a signed 2.0.0
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -222,6 +233,7 @@ jobs:
   migration-v1:
     name: Real v1.1.2 to 2.0 migration (Pi-hole 6)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -245,6 +257,7 @@ jobs:
   resources:
     name: Resource budgets (RSS, ARMv6 under QEMU)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -257,6 +270,7 @@ jobs:
   docker:
     name: Docker image (built and tested, not pushed)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -278,6 +292,7 @@ jobs:
   installer-linux:
     name: install.sh (Linux, OpenSSL and lh-verify)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -291,6 +306,7 @@ jobs:
   installer-macos:
     name: install.sh (macOS, LibreSSL and lh-verify)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -304,6 +320,7 @@ jobs:
   installer-windows:
     name: install.ps1 (Windows PowerShell 5.1 and 7)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -319,6 +336,7 @@ jobs:
   browsers-linux:
     name: Browsers (Linux)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -341,6 +359,7 @@ jobs:
   browsers-windows:
     name: Browsers (Windows Chrome and Edge)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -386,6 +405,7 @@ jobs:
   browsers-macos:
     name: Browsers (macOS Chrome and WebKit)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
