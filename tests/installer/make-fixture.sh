@@ -17,6 +17,7 @@
 # OUT/old        1.9.9, correctly signed (below the installers' minimum)
 # OUT/badsig     2.0.0, signed by a different (untrusted) key
 # OUT/badbin     2.0.0, binary modified after signing
+# OUT/badnewer   2.0.1, binary modified after signing (for --update)
 # OUT/helpers    lh-verify builds (pinned in OUT/install.sh)
 # OUT/badhelpers lh-verify builds with one byte appended
 # OUT/install.sh, OUT/install.ps1  installers trusting the test key
@@ -54,12 +55,13 @@ mkdir -p "$OUT/other"
 build 2.0.0 "$OUT/good" && sign 2.0.0 "$OUT/good" "$OUT/test.key.pem"
 build 2.0.1 "$OUT/newer" && sign 2.0.1 "$OUT/newer" "$OUT/test.key.pem"
 build 1.9.9 "$OUT/old" && sign 1.9.9 "$OUT/old" "$OUT/test.key.pem"
-mkdir -p "$OUT/badsig" "$OUT/badbin"
+mkdir -p "$OUT/badsig" "$OUT/badbin" "$OUT/badnewer"
 cp "$OUT/good"/* "$OUT/badsig/" && sign 2.0.0 "$OUT/badsig" "$OUT/other/test.key.pem"
 cp "$OUT/good"/* "$OUT/badbin/"
+cp "$OUT/newer"/* "$OUT/badnewer/"
 # Overwrite the last byte in place: same size as the manifest says, so only
 # the SHA-256 check can catch it.
-for f in "$OUT/badbin"/local-https-*; do
+for f in "$OUT/badbin"/local-https-* "$OUT/badnewer"/local-https-*; do
   printf 'Z' | dd of="$f" bs=1 seek=$(($(wc -c <"$f") - 1)) conv=notrunc 2>/dev/null
 done
 

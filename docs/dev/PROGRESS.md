@@ -15,7 +15,7 @@ actually executed, with where they ran.
 | 0 | Audit, threat model, ADRs, dependency review, CI skeleton | done |
 | 1 | Core: buildinfo, keystore, PKI, formats, config, state, discovery, lock, CLI basics, manual targets | done (gate met, CI run 46519158964) |
 | 2 | Migration, Pi-hole/Lighttpd/Technitium/Tailscale, renewal, deploy transactions, scheduler, doctor, recover, backup/restore, ledger, root backup/offline root, browser name-constraint matrix, strict/compatibility modes (ADR 0012) | in progress (see checklist) |
-| 3 | Windows/macOS/FreeBSD adapters, installers + `lh-verify`, updater, release tooling (no publishing), Docker | not started |
+| 3 | Windows/macOS/FreeBSD adapters, installers + `lh-verify`, updater, release tooling (no publishing), Docker | implemented (see checklist); signing keys to be generated offline by the maintainer |
 | 4 | Extra integrations, multi-cert UX, optional DNS records, website + `/connect` | not started |
 | 5 | Security review, regression, docs, readiness report | not started |
 
@@ -80,6 +80,23 @@ v1 migration, both security modes on a real Pi-hole (including the strict-mode
 rollback), Technitium, the ledger/restore tests and the browser matrix for
 both criticality variants.
 
+## Phase 3 checklist
+
+- [x] Signing key custody decided (maintainer, 2026-12-01): offline primary and backup keys, CI never signs (ADR 0007, `docs/release/signing.md`)
+- [x] `internal/release`: fixed-layout manifest, strict parsing, ECDSA P-256 verification against compiled-in keys, P1363, version compare
+- [x] `cmd/lh-verify`: standard-library verifier for hosts without OpenSSL, pinned per platform in `install.sh`
+- [x] `tools/releasesign`: keygen (age-encrypted), manifest, sign, verify, pins, embed (CI `-check`), testkey
+- [x] `install.sh`: OpenSSL/LibreSSL or pinned lh-verify, else stop; no fallback after a failed OpenSSL check; size, SHA-256, minimum version, no downgrade; https only; v1 updater markers
+- [x] `install.ps1`: .NET ECDsaCng, same checks, Program Files, machine PATH, UAC relaunch
+- [x] `--update`: signed manifest, newer only, size and SHA-256, test-run before and after the swap, rollback, Windows rename of the running executable, `.bak` until the next run
+- [x] Schedules: Windows Task Scheduler, macOS launchd, FreeBSD cron.d (real Windows and macOS tests in CI)
+- [x] Release workflow: reproducible build with rebuild comparison, SBOMs, size budget, unsigned artifact; no publishing
+- [x] Docker image: scratch, non-root, `/data`, `run` loop, `--update` disabled; tested in CI, never pushed
+- [x] Budgets: 12 MiB per binary (CI), peak RSS under 50 MB, linux/armv6 under QEMU
+- [x] Support matrix (`docs/compatibility/support-matrix.md`)
+- [ ] Maintainer: generate and commit the release public keys; publish `lh-verify-v1`; first signed release (each needs approval)
+- [ ] FreeBSD CI runner (cron.d and paths are implemented but not run in CI)
+
 ## Decisions log (beyond the ADRs)
 
 | Date | Decision | Reason |
@@ -124,6 +141,8 @@ Format: date, where (local Windows / CI run URL), what ran, result.
   - Lighttpd new installation, including the rollback when port 443 is taken;
   - measured DNS gaps on Pi-hole 6: 2.2 s for a renewal, 1.5 s for the move (FTL's own restart);
   - findings fixed on the way: v1's first-install block layout was treated as drift; v1 itself restarts FTL about 60 s after FTL's own restart, measured on its install.
+
+- 2026-12-01, integration run 46687764324: install.ps1 under Windows PowerShell 5.1 and 7, including `--update` replacing the running executable; install.sh on macOS with LibreSSL and with lh-verify; real launchd daemon and Windows Task Scheduler task created and removed; all service and migration jobs green.
 
 ## How to resume
 

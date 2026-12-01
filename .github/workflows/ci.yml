@@ -58,7 +58,9 @@ jobs:
       - name: Installers (shellcheck, dash, bash, PowerShell parser, v1 updater markers, embedded keys)
         run: |
           shellcheck -s sh install.sh
-          shellcheck tests/installer/*.sh tests/integration/*.sh
+          # Test scripts redirect the output of sudo commands as the runner
+          # user on purpose (SC2024).
+          shellcheck -x -P SCRIPTDIR -e SC2024 tests/installer/*.sh tests/integration/*.sh tools/release/*.sh
           dash -n install.sh
           bash -n install.sh
           head -c 2 install.sh | grep -q '^#!' && grep -q '^EXPECTED_SHA256_DEFAULT=' install.sh

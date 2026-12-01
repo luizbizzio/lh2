@@ -88,7 +88,7 @@ upd() {
 }
 before=$(sha256sum /usr/local/sbin/local-https)
 expect_fail "signature is not valid" upd badsig --yes
-expect_fail "does not match the signed manifest" upd badbin --yes
+expect_fail "does not match the signed manifest" upd badnewer --yes
 expect_fail "needs confirmation" upd newer
 upd old --yes || { cat /tmp/out; fail "an older release must be reported, not installed"; }
 grep -q "up to date" /tmp/out || { cat /tmp/out; fail "an older release must not be offered"; }

@@ -51,7 +51,7 @@ echo | openssl s_client -connect 127.0.0.1:443 -servername pi.hole -showcerts 2>
   awk '/BEGIN CERT/{n++} n==2' | sed -n '/BEGIN CERT/,/END CERT/p' > /tmp/served-inter.pem
 openssl x509 -in /tmp/served-inter.pem -noout -subject | grep -q "Compatibility" || fail "FTL must serve the compatibility intermediate"
 nc=$(openssl x509 -in /tmp/served-inter.pem -noout -text | grep "X509v3 Name Constraints")
-[ -n "$nc" ] && ! echo "$nc" | grep -q critical || fail "compatibility constraints must be present and non-critical: $nc"
+if [ -z "$nc" ] || echo "$nc" | grep -q critical; then fail "compatibility constraints must be present and non-critical: $nc"; fi
 strict=$(sudo sh -c 'ls /etc/local-https/ca/intermediate-*.crt' | head -1)
 sudo openssl x509 -in "$strict" -noout -text | grep -q "X509v3 Name Constraints: critical" || fail "the strict intermediate must stay critical"
 sudo local-https --status | tee /tmp/status.txt
