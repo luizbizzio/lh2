@@ -108,7 +108,7 @@ both criticality variants.
 - [x] QR evaluation: not shipped in 2.0 (ADR 0008)
 - [x] AdGuard Home integration (API over loopback, credentials never stored, hot reload by its file watcher, key written before the certificate); real v1.0.0 in CI
 - [x] Nginx integration (managed snippet, server blocks untouched, `nginx -t` before a graceful reload, rollback, purge refusal); real Nginx in CI
-- [ ] Multi-certificate UX
+- [x] Multi-certificate UX: `--add-cert`/`--remove-cert`/`--renew --only` (Phase 1), and `--list` with service, security mode (strict, compatibility, legacy) and last deployment result (`--json` too)
 - [x] Optional local DNS record for Pi-hole 6 (`--dns-record`: one record, others kept and re-checked, conflicts refused, no FTL restart); real Pi-hole 6 in CI
 - [ ] Technitium and AdGuard Home DNS records: not automated (credentials and zones); `--dns-record` prints the record to add (docs/integrations/dns-records.md)
 - [ ] Maintainer: manual iOS and Android pass of `/connect`, then approval to deploy the website

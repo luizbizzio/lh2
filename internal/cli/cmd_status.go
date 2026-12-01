@@ -357,18 +357,31 @@ func (a *App) cmdList(*opts) int {
 	}
 	st, _ := state.LoadOrNew(a.Paths.StateFile, a.Now())
 	type row struct {
-		ID       string    `json:"id"`
-		Kind     string    `json:"kind"`
-		NotAfter time.Time `json:"not_after,omitzero"`
-		Names    []string  `json:"names,omitempty"`
-		Outputs  int       `json:"outputs"`
+		ID         string              `json:"id"`
+		Kind       string              `json:"kind"`
+		Services   []string            `json:"services,omitempty"`
+		Mode       string              `json:"mode"` // strict, compatibility or legacy (no name constraints)
+		NotAfter   time.Time           `json:"not_after,omitzero"`
+		Names      []string            `json:"names,omitempty"`
+		Outputs    int                 `json:"outputs"`
+		LastDeploy *state.DeployResult `json:"last_deploy,omitempty"`
 	}
 	var rows []row
 	for _, c := range in.cfg.Certificates {
-		rw := row{ID: c.ID, Kind: string(c.Kind), Outputs: len(c.Outputs)}
+		rw := row{ID: c.ID, Kind: string(c.Kind), Outputs: len(c.Outputs), Mode: config.ConstraintsStrict}
+		for _, k := range serviceKinds(&c) {
+			rw.Services = append(rw.Services, string(k))
+		}
+		switch {
+		case in.cfg.Profile == config.ProfileLegacyV1 || c.Kind == config.KindLegacyV1:
+			rw.Mode = "legacy"
+		case c.Compatibility():
+			rw.Mode = config.ConstraintsCompatibility
+		}
 		if cs := st.Certificates[c.ID]; cs != nil {
 			rw.NotAfter = cs.NotAfter
 			rw.Names = append(append(rw.Names, cs.DNSNames...), cs.IPs...)
+			rw.LastDeploy = cs.LastDeploy
 		}
 		rows = append(rows, rw)
 	}
@@ -383,13 +396,32 @@ func (a *App) cmdList(*opts) int {
 		a.ui.Println("No certificates are configured.")
 		return ExitOK
 	}
-	a.ui.Printf("%-20s %-16s %-12s %s\n", "ID", "KIND", "EXPIRES", "NAMES")
+	a.ui.Printf("%-16s %-16s %-13s %-11s %-16s %s\n", "ID", "SERVICE", "MODE", "EXPIRES", "LAST DEPLOY", "NAMES")
 	for _, rw := range rows {
 		exp := "-"
 		if !rw.NotAfter.IsZero() {
 			exp = rw.NotAfter.UTC().Format("2006-01-02")
 		}
-		a.ui.Printf("%-20s %-16s %-12s %s\n", rw.ID, rw.Kind, exp, strings.Join(rw.Names, ", "))
+		svc := strings.Join(rw.Services, ",")
+		if svc == "" {
+			svc = rw.Kind
+		}
+		a.ui.Printf("%-16s %-16s %-13s %-11s %-16s %s\n", rw.ID, svc, rw.Mode, exp, deploySummary(rw.LastDeploy), strings.Join(rw.Names, ", "))
 	}
 	return ExitOK
+}
+
+// deploySummary is the LAST DEPLOY column of --list.
+func deploySummary(d *state.DeployResult) string {
+	switch {
+	case d == nil:
+		return "-"
+	case d.RolledBack:
+		return "rolled back"
+	case !d.OK:
+		return "failed"
+	case d.HealthChecked:
+		return "ok, served"
+	}
+	return "ok"
 }

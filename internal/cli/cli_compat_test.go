@@ -8,6 +8,7 @@ package cli
 
 import (
 	"crypto/x509"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,30 @@ func TestStrictAndCompatibilityModes(t *testing.T) {
 		t.Fatalf("add-cert --compatibility-mode: %d %s %s", code, o, e)
 	} else if !strings.Contains(o+e, "non-critical") {
 		t.Fatalf("the trade-off must be explained before enabling:\n%s%s", o, e)
+	}
+	// --list shows each certificate's mode and last deployment.
+	_, lj, _ := h.run("--list", "--json")
+	var rows []struct {
+		ID         string `json:"id"`
+		Mode       string `json:"mode"`
+		LastDeploy *struct {
+			OK bool `json:"ok"`
+		} `json:"last_deploy"`
+	}
+	if err := json.Unmarshal([]byte(lj), &rows); err != nil || len(rows) != 2 {
+		t.Fatalf("--list --json: %v %s", err, lj)
+	}
+	for _, r := range rows {
+		want := map[string]string{"legacy-app": "compatibility"}[r.ID]
+		if want == "" {
+			want = "strict"
+		}
+		if r.Mode != want || r.LastDeploy == nil || !r.LastDeploy.OK {
+			t.Fatalf("--list row %+v: mode %q expected, and a successful deployment", r, want)
+		}
+	}
+	if _, lt, _ := h.run("--list"); !strings.Contains(lt, "MODE") || !strings.Contains(lt, "compatibility") {
+		t.Fatalf("--list text:\n%s", lt)
 	}
 	root := mustRoot(t, h)
 	sLeaf, sInter := chainOf(t, strictBundle)
