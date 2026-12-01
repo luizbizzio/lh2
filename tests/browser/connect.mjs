@@ -32,6 +32,13 @@ const pieces = new Set();
 for (const s of secrets) for (let i = 0; i + 16 <= s.length; i++) pieces.add(s.slice(i, i + 16));
 
 let failed = false;
+// A hung browser call must fail the run, not stall CI.
+setTimeout(() => {
+  console.log(JSON.stringify({ engine: engineName, ok: false, check: 'run finished within 5 minutes' }));
+  process.exit(1);
+}, 5 * 60 * 1000);
+// Some protocol calls have no timeout of their own.
+const within = (p, ms) => Promise.race([p, new Promise((resolve) => setTimeout(() => resolve(undefined), ms))]);
 const check = (cond, what, detail = '') => {
   console.log(JSON.stringify({ engine: engineName, ok: !!cond, check: what, detail: cond ? undefined : String(detail).slice(0, 300) }));
   if (!cond) failed = true;
@@ -69,8 +76,13 @@ async function auditNetwork(log, what) {
   check(log.requests.slice(log.parsedAt).filter((r) => /^https?:/.test(r.url())).length === 0, `${what}: no request after parsing`, log.requests.slice(log.parsedAt).map((r) => r.url()));
   const leaks = [];
   for (const r of log.requests) {
-    let headers;
-    try { headers = await r.allHeaders(); } catch { headers = r.headers(); } // page already closed
+    // The headers the browser put on the request; the raw set when the
+    // browser reports it in time (it may never for blob: downloads or
+    // closed pages).
+    let headers = r.headers();
+    if (/^https?:/.test(r.url())) {
+      try { headers = (await within(r.allHeaders(), 2000)) || headers; } catch { /* page closed */ }
+    }
     const hay = r.url() + JSON.stringify(headers) + (r.postData() || '');
     for (const p of pieces) if (hay.includes(p)) { leaks.push(r.url()); break; }
   }

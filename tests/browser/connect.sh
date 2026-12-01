@@ -34,7 +34,7 @@ npm ci --no-audit --no-fund
 npx playwright install --with-deps chromium firefox webkit >/dev/null
 status=0
 for engine in chromium firefox webkit; do
-  node connect.mjs "$engine" http://127.0.0.1:8090 "$WORK/fix" | tee -a "$OUT/connect-results.jsonl" || status=1
+  timeout 360 node connect.mjs "$engine" http://127.0.0.1:8090 "$WORK/fix" | tee -a "$OUT/connect-results.jsonl" || status=1
 done
 [ "$status" = 0 ] || { echo "::error::/connect did not behave as expected (see the JSON lines above)" >&2; exit 1; }
 echo "PASS: /connect in Chromium, Firefox and WebKit"
