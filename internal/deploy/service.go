@@ -42,6 +42,15 @@ type Service interface {
 	Restore(ctx context.Context, settings map[string]string) error
 }
 
+// AppliedKey is set to "true" in a service's snapshot settings once its
+// Apply has run (and may have reloaded or restarted it). Restore uses it
+// to avoid restarting a service that never loaded the new files: a
+// needless Pi-hole FTL restart is a needless DNS interruption.
+const AppliedKey = "local-https.applied"
+
+// Applied reports whether Apply ran for these snapshot settings.
+func Applied(settings map[string]string) bool { return settings[AppliedKey] == "true" }
+
 // Report describes what Apply did.
 type Report struct {
 	Reloaded  bool
@@ -97,4 +106,9 @@ func (c CommandService) Verify(ctx context.Context, want, root *x509.Certificate
 	return WaitForCertificate(ctx, c.HealthAddr, c.ServerName, root, want, time.Second, timeout)
 }
 
-func (c CommandService) Restore(ctx context.Context, _ map[string]string) error { return c.run(ctx) }
+func (c CommandService) Restore(ctx context.Context, s map[string]string) error {
+	if !Applied(s) {
+		return nil
+	}
+	return c.run(ctx)
+}

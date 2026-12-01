@@ -325,6 +325,9 @@ func (a *App) prepareTechnitium(ctx context.Context, cfg *config.Config, tech te
 			if err := svcs.Restart(ctx, tech.Unit); err != nil {
 				return "", err
 			}
+			if !technitium.WaitReachable(ctx, 90*time.Second) {
+				return "", fmt.Errorf("Technitium did not become reachable after the restart")
+			}
 		}
 		return c.ID, cfg.Validate()
 	}
@@ -354,6 +357,9 @@ func (a *App) prepareTechnitium(ctx context.Context, cfg *config.Config, tech te
 			a.ui.Info("Restarting Technitium DNS to activate certificate access...")
 			if err := svcs.Restart(ctx, tech.Unit); err != nil {
 				return "", err
+			}
+			if !technitium.WaitReachable(ctx, 90*time.Second) {
+				return "", fmt.Errorf("Technitium did not become reachable after the restart")
 			}
 		}
 	}

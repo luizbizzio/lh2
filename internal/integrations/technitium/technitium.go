@@ -103,6 +103,23 @@ func Detect(ctx context.Context, s platform.Services, unitDir string) Info {
 	return in
 }
 
+// WaitReachable waits until the web service accepts connections again
+// (after a restart), up to timeout.
+func WaitReachable(ctx context.Context, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if reachable("127.0.0.1:5380") || reachable("127.0.0.1:53443") {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(time.Second):
+		}
+	}
+	return false
+}
+
 // DropinPath is where the managed drop-in lives for unit.
 func DropinPath(unitDir, unit string) string {
 	return filepath.Join(unitDir, unit+".d", "local-https.conf")
@@ -278,8 +295,8 @@ func (s Service) Verify(ctx context.Context, want, root *x509.Certificate) error
 	return deploy.WaitForCertificate(ctx, s.Addr, s.ServerName, root, want, 2*time.Second, t)
 }
 
-func (s Service) Restore(ctx context.Context, _ map[string]string) error {
-	if s.RestartOnDeploy {
+func (s Service) Restore(ctx context.Context, settings map[string]string) error {
+	if s.RestartOnDeploy && deploy.Applied(settings) {
 		_, err := s.restart(ctx)
 		return err
 	}

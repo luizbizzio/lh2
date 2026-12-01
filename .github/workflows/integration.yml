@@ -1,0 +1,217 @@
+name: Integration
+
+# Tests that install and restart real services, run as root/Administrator,
+# and trust a throwaway test root in browsers. They run only on disposable
+# GitHub-hosted virtual machines (LOCAL_HTTPS_DISPOSABLE_VM=1 guards the
+# scripts against running anywhere else).
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.27.4"
+  CGO_ENABLED: "0"
+  LOCAL_HTTPS_DISPOSABLE_VM: "1"
+
+jobs:
+  root-permissions:
+    name: Root ownership and modes (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Test accounts
+        run: |
+          sudo groupadd lhtestgrp
+          sudo useradd -M -s /usr/sbin/nologin -G lhtestgrp lhtestsvc
+          sudo useradd -M -s /usr/sbin/nologin lhtestother
+      - name: Root tests
+        run: |
+          go test -c -o keystore.test ./internal/keystore
+          sudo LOCAL_HTTPS_TEST_ROOT=1 ./keystore.test -test.run Root -test.v -test.count=1
+
+  admin-acls:
+    name: Production ACLs (Windows, elevated)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Admin ACL tests
+        shell: pwsh
+        run: |
+          $env:LOCAL_HTTPS_TEST_ADMIN = "1"
+          go test -count=1 -v -run Admin ./internal/keystore/
+
+  pihole:
+    name: Pi-hole 6 (FTL)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go build -trimpath -o local-https ./cmd/local-https
+      - run: bash tests/integration/pihole.sh ./local-https
+
+  technitium:
+    name: Technitium DNS Server
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go build -trimpath -o local-https ./cmd/local-https
+      - run: bash tests/integration/technitium.sh ./local-https
+      - name: Technitium log
+        if: failure()
+        run: sudo journalctl -u dns.service --no-pager -n 100
+
+  migration-v1:
+    name: Real v1.1.2 to 2.0 migration (Pi-hole 6)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: |
+          go build -trimpath -o local-https ./cmd/local-https
+          go build -trimpath -tags crashtest -o local-https-crashtest ./cmd/local-https
+      - run: bash tests/integration/migration-v1.sh "$PWD/local-https" "$PWD/local-https-crashtest"
+      - name: Diagnostics
+        if: failure()
+        run: |
+          sudo ls -la /etc/ssl/servercerts /etc/local-https /var/lib/local-https || true
+          sudo cat /var/lib/local-https/state.json || true
+          sudo journalctl -u local-https-renew.service -u pihole-FTL --no-pager -n 100 || true
+
+  browsers-linux:
+    name: Browsers (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - run: go build -trimpath -o nctest ./tools/nctest
+      - run: RESULTS_OUT="$PWD" bash tests/integration/browsers-linux.sh "$PWD/nctest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: browser-results-linux
+          path: browser-results-linux.jsonl
+          if-no-files-found: ignore
+
+  browsers-windows:
+    name: Browsers (Windows Chrome and Edge)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Server, hosts entries and trust (this runner only)
+        shell: pwsh
+        run: |
+          go build -trimpath -o nctest.exe ./tools/nctest
+          $work = Join-Path $env:RUNNER_TEMP "nc"
+          New-Item -ItemType Directory -Force $work | Out-Null
+          Start-Process -FilePath ".\nctest.exe" -ArgumentList "-out", $work -RedirectStandardError "$work\server.log"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path "$work\ready"); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path "$work\ready")) { Get-Content "$work\server.log"; throw "nctest did not start" }
+          Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "127.0.0.1 pi.hole bank.example.com"
+          certutil -addstore -f Root "$work\root.cer"
+      - name: Chrome and Edge
+        shell: pwsh
+        working-directory: tests/browser
+        run: |
+          npm ci --no-audit --no-fund
+          $results = Join-Path $env:GITHUB_WORKSPACE "browser-results-windows.jsonl"
+          $fail = $false
+          foreach ($ch in "chrome", "msedge") {
+            node nc.mjs chromium --channel $ch --skip-local-ip | Tee-Object -FilePath $results -Append
+            if ($LASTEXITCODE -ne 0) { $fail = $true }
+          }
+          if ($fail) { throw "a browser did not behave as expected" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: browser-results-windows
+          path: browser-results-windows.jsonl
+          if-no-files-found: ignore
+
+  browsers-macos:
+    name: Browsers (macOS Chrome and WebKit)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Server, addresses and trust (this runner only)
+        run: |
+          go build -trimpath -o nctest ./tools/nctest
+          sudo ifconfig lo0 alias 127.0.0.2
+          sudo ifconfig lo0 alias 192.168.250.1
+          echo "127.0.0.1 pi.hole bank.example.com" | sudo tee -a /etc/hosts
+          WORK=$(mktemp -d)
+          echo "NCWORK=$WORK" >> "$GITHUB_ENV"
+          ./nctest -out "$WORK" > "$WORK/server.log" 2>&1 &
+          for i in $(seq 1 60); do [ -f "$WORK/ready" ] && break; sleep 1; done
+          [ -f "$WORK/ready" ] || { cat "$WORK/server.log"; exit 1; }
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$WORK/root.pem"
+      - name: Chrome and WebKit
+        working-directory: tests/browser
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install webkit > /dev/null
+          out="$GITHUB_WORKSPACE/browser-results-macos.jsonl"
+          status=0
+          node nc.mjs chromium --channel chrome | tee -a "$out" || status=1
+          node nc.mjs webkit | tee -a "$out" || status=1
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: browser-results-macos
+          path: browser-results-macos.jsonl
+          if-no-files-found: ignore

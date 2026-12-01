@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2024-2026 Luiz Bizzio
+#
+# Helpers for integration tests. These scripts change the machine (install
+# services, write /etc, restart daemons) and must run only on disposable CI
+# virtual machines.
+set -euo pipefail
+
+if [ "${LOCAL_HTTPS_DISPOSABLE_VM:-}" != "1" ]; then
+  echo "refusing to run: set LOCAL_HTTPS_DISPOSABLE_VM=1 (disposable CI machines only)" >&2
+  exit 2
+fi
+
+fail() { echo "::error::$*" >&2; exit 1; }
+step() { echo; echo "=== $*"; }
+
+# served_fp ADDR NAME: SHA-256 fingerprint of the certificate served at ADDR.
+served_fp() {
+  echo | openssl s_client -connect "$1" -servername "$2" 2>/dev/null | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2
+}
+
+# file_fp FILE: SHA-256 fingerprint of a PEM certificate file.
+file_fp() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2; }
+
+# verify_served ADDR NAME CAFILE: full chain and host name verification.
+verify_served() {
+  local out
+  out=$(echo | openssl s_client -connect "$1" -servername "$2" -CAfile "$3" -verify_return_error -verify_hostname "$2" 2>&1) || true
+  echo "$out" | grep -q "Verify return code: 0 (ok)" || { echo "$out" | tail -20; return 1; }
+}
+
+mainpid() { systemctl show -p MainPID --value "$1"; }
+
+# wait_for CMD...: retry for up to 120 s.
+wait_for() {
+  for _ in $(seq 1 60); do
+    if "$@" >/dev/null 2>&1; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+
+# free_port_53: stop systemd-resolved's stub listener so a DNS server can bind :53.
+free_port_53() {
+  sudo mkdir -p /etc/systemd/resolved.conf.d
+  printf '[Resolve]\nDNSStubListener=no\nDNS=1.1.1.1 9.9.9.9\n' | sudo tee /etc/systemd/resolved.conf.d/no-stub.conf >/dev/null
+  sudo systemctl restart systemd-resolved
+  sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+}
+
+install_pihole() {
+  free_port_53
+  local iface
+  iface=$(ip route show default | awk '{print $5; exit}')
+  sudo mkdir -p /etc/pihole
+  sudo tee /etc/pihole/pihole.toml >/dev/null <<EOF
+[dns]
+  upstreams = ["1.1.1.1", "9.9.9.9"]
+  interface = "$iface"
+[webserver]
+  port = "80o,443os,[::]:80o,[::]:443os"
+EOF
+  curl -fsSL https://install.pi-hole.net -o /tmp/basic-install.sh
+  sudo PIHOLE_SKIP_OS_CHECK=true bash /tmp/basic-install.sh --unattended
+  pihole-FTL --version
+  wait_for dig +time=1 +tries=1 @127.0.0.1 pi.hole || fail "Pi-hole DNS did not start"
+}
+
+# expect_mode PATH "MODE USER:GROUP"
+expect_mode() {
+  local got
+  got=$(sudo stat -c '%a %U:%G' "$1")
+  [ "$got" = "$2" ] || fail "$1 is '$got', expected '$2'"
+}

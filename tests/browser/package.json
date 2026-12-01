@@ -1,0 +1,10 @@
+{
+  "name": "local-https-browser-tests",
+  "private": true,
+  "description": "Real-browser tests run only on disposable CI runners",
+  "license": "MPL-2.0",
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}

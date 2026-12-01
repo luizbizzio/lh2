@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Real migration: install Local HTTPS v1.1.2 (pinned commit) with Pi-hole 6,
+# replace the binary with 2.0 (what the updater does), let v1's own timer
+# service run it, and check that nothing changed. Then interrupt a
+# deployment with a crash-test build, recover, renew, and compare every
+# v1 file, mode and owner with what v1 produces.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+BIN=${1:?path to local-https binary}
+CRASH=${2:?path to the crashtest build}
+V1=3bbc39e01517c0b551e2516c8ec06bfb697f7c43
+RAW=https://raw.githubusercontent.com/luizbizzio/local-https/$V1
+DIR=/etc/ssl/servercerts
+
+step "Install Pi-hole"
+install_pihole
+
+step "Install Local HTTPS v1.1.2 from the pinned commit"
+curl -fsSL "$RAW/install.sh" -o /tmp/v1-install.sh
+sudo LOCAL_HTTPS_SOURCE_URL="$RAW/local-https.sh" LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_AUTO_PIHOLE=1 \
+  LOCAL_HTTPS_DOMAIN=pi.hole bash /tmp/v1-install.sh
+/usr/local/sbin/local-https --version | grep -q "local-https 1.1.2" || fail "v1 not installed"
+[ "$(sudo pihole-FTL --config webserver.tls.cert)" = "$DIR/server.pem" ] || fail "v1 did not configure FTL"
+systemctl is-enabled --quiet local-https-renew.timer || fail "v1 timer missing"
+ROOT_FP=$(file_fp "$DIR/rootCA.crt")
+sudo sha256sum "$DIR"/rootCA.crt "$DIR"/rootCA.key "$DIR"/server.crt "$DIR"/server.key "$DIR"/server.pem "$DIR"/server.pfx "$DIR"/.pfx-pass > /tmp/v1-files.sha
+sudo stat -c '%n %a %U:%G' "$DIR" "$DIR"/* "$DIR"/.pfx-pass > /tmp/v1-modes.txt
+cat /tmp/v1-modes.txt
+FTL_FP=$(served_fp 127.0.0.1:443 pi.hole)
+FTL_PID=$(mainpid pihole-FTL)
+
+step "Replace the binary with 2.0 and run v1's own timer service"
+sudo install -m 0755 "$BIN" /usr/local/sbin/local-https
+sudo systemctl start local-https-renew.service
+sudo journalctl -u local-https-renew.service --no-pager -n 40
+[ -f /etc/local-https/config.json ] || fail "installation was not adopted"
+grep -q '"profile": "legacy-v1"' /etc/local-https/config.json || fail "wrong profile"
+sudo sha256sum -c /tmp/v1-files.sha || fail "v1 files changed during adoption"
+[ "$(mainpid pihole-FTL)" = "$FTL_PID" ] || fail "FTL restarted during adoption"
+[ "$(served_fp 127.0.0.1:443 pi.hole)" = "$FTL_FP" ] || fail "served certificate changed during adoption"
+grep -q "cert_renewed='0'" /var/lib/local-https/state.env || fail "state.env not maintained"
+sudo local-https --check
+sudo local-https --status
+sudo local-https --print-ca | openssl x509 -noout -fingerprint -sha256 | grep -q "$ROOT_FP" || fail "--print-ca changed"
+
+step "Second run is a no-op"
+sudo systemctl start local-https-renew.service
+sudo sha256sum -c /tmp/v1-files.sha >/dev/null || fail "v1 files changed on a no-op run"
+
+step "Interrupted deployment (crash-test build exits abruptly after installing files)"
+set +e
+sudo LOCAL_HTTPS_CRASH_AT=after-install "$CRASH" --renew --force-renew
+code=$?
+set -e
+[ "$code" = "99" ] || fail "crash-test build should exit 99, got $code"
+sudo grep -q '"journal"' /var/lib/local-https/state.json || fail "journal missing after the crash"
+step "Recovery on the next run"
+sudo local-https --renew | tee /tmp/recover.txt
+grep -qi "interrupted deployment" /tmp/recover.txt || fail "recovery not reported"
+sudo grep -q '"journal"' /var/lib/local-https/state.json && fail "journal still present after recovery"
+[ "$(served_fp 127.0.0.1:443 pi.hole)" = "$(file_fp $DIR/server.crt)" ] || fail "FTL does not serve server.crt after recovery"
+[ "$(file_fp $DIR/rootCA.crt)" = "$ROOT_FP" ] || fail "root changed"
+
+step "Forced renewal with v1 layout"
+sudo local-https --renew --force-renew | tee /tmp/force.txt
+NEW_FP=$(file_fp "$DIR/server.crt")
+[ "$(served_fp 127.0.0.1:443 pi.hole)" = "$NEW_FP" ] || fail "FTL does not serve the renewed certificate"
+verify_served 127.0.0.1:443 pi.hole "$DIR/rootCA.crt" || fail "renewed certificate does not verify against the v1 root"
+[ "$(file_fp $DIR/rootCA.crt)" = "$ROOT_FP" ] || fail "root changed"
+grep -q "cert_renewed='1'" /var/lib/local-https/state.env || fail "state.env not updated"
+days=$(( ( $(date -d "$(openssl x509 -in $DIR/server.crt -noout -enddate | cut -d= -f2)" +%s) - $(date +%s) ) / 86400 ))
+[ "$days" -ge 39 ] && [ "$days" -le 40 ] || fail "legacy 40-day policy not kept ($days days)"
+sudo openssl pkcs12 -in "$DIR/server.pfx" -passin "file:$DIR/.pfx-pass" -nokeys -noout || fail "PFX does not open with v1's password"
+for f in rootCA.crt rootCA.key server.crt server.key server.pem server.pfx .pfx-pass; do
+  want=$(grep "^$DIR/$f " /tmp/v1-modes.txt | awk '{print $2" "$3}' || true)
+  [ -z "$want" ] || expect_mode "$DIR/$f" "$want"
+done
+systemctl is-enabled --quiet local-https-renew.timer || fail "v1 timer must be kept"
+sudo local-https --renew | grep -q "No renewal needed" || fail "no-op renewal expected"
+echo "PASS: v1.1.2 migration"

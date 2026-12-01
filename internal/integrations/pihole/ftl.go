@@ -99,7 +99,9 @@ func (f FTL) restart(ctx context.Context) (deploy.Report, error) {
 	}
 	start := time.Now()
 	if err := f.Services.Restart(ctx, f.unit()); err != nil {
-		return deploy.Report{}, err
+		// A failed restart may have left FTL stopped: report it as
+		// attempted so a rollback restarts it again.
+		return deploy.Report{Restarted: true}, err
 	}
 	rep := deploy.Report{Restarted: true}
 	timeout := f.DNSTimeout
@@ -186,15 +188,24 @@ func (f FTL) Restore(ctx context.Context, s map[string]string) error {
 	if err != nil {
 		return err
 	}
+	changed := false
 	if v, ok := s["webserver.tls.cert"]; ok && v != cert {
 		if err := ftlSet(ctx, f.Runner, "webserver.tls.cert", v); err != nil {
 			return err
 		}
+		changed = true
 	}
 	if v, ok := s["webserver.tls.validity"]; ok && v != validity {
 		if err := ftlSet(ctx, f.Runner, "webserver.tls.validity", v); err != nil {
 			return err
 		}
+		changed = true
+	}
+	// FTL keeps serving what it loaded at its last start. If it was never
+	// restarted with the new files and no setting changed, the restored
+	// files match what it serves: restarting would only interrupt DNS.
+	if !changed && !deploy.Applied(s) {
+		return nil
 	}
 	_, err = f.restart(ctx)
 	return err

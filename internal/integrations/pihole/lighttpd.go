@@ -208,6 +208,7 @@ func (l Lighttpd) Verify(ctx context.Context, want, root *x509.Certificate) erro
 }
 
 func (l Lighttpd) Restore(ctx context.Context, s map[string]string) error {
+	changed := false
 	if enc, ok := s["lighttpd.conf"]; ok {
 		old, err := base64.StdEncoding.DecodeString(enc)
 		if err != nil {
@@ -217,7 +218,11 @@ func (l Lighttpd) Restore(ctx context.Context, s map[string]string) error {
 			if err := l.write(old); err != nil {
 				return err
 			}
+			changed = true
 		}
+	}
+	if !changed && !deploy.Applied(s) {
+		return nil
 	}
 	return l.Services.Restart(ctx, l.unit())
 }

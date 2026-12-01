@@ -599,8 +599,23 @@ func (e *Engine) deploy(ctx context.Context, c *config.Certificate, cand, cur *s
 
 	var interruptions []string
 	for _, s := range services {
+		// Mark the service as possibly reloaded before calling Apply, and
+		// persist it, so a rollback (even after a crash) reloads it again.
+		if txn.Services[s.Name()] == nil {
+			txn.Services[s.Name()] = map[string]string{}
+		}
+		txn.Services[s.Name()][deploy.AppliedKey] = "true"
+		if err := e.save(); err != nil {
+			e.rollback(ctx, c, cand, cur, txn, services, err, r)
+			return *r
+		}
 		rep, err := s.Apply(ctx, len(changed) > 0)
 		if err != nil {
+			if !rep.Restarted && !rep.Reloaded {
+				// The service reported it did not reload: it still serves the
+				// previous files, so the rollback must not restart it.
+				txn.Services[s.Name()][deploy.AppliedKey] = "false"
+			}
 			e.rollback(ctx, c, cand, cur, txn, services, fmt.Errorf("%s: %w", s.Name(), err), r)
 			return *r
 		}

@@ -103,6 +103,17 @@ func TestFTLApplyRestore(t *testing.T) {
 	if r.cfg["webserver.tls.cert"] != "/etc/pihole/tls.pem" || r.cfg["webserver.tls.validity"] != "47" {
 		t.Fatalf("restore: %v", r.cfg)
 	}
+	// Restore without setting changes and without a prior Apply must not
+	// restart FTL (no needless DNS gap).
+	before := r.restarts
+	_ = f.Restore(ctx, map[string]string{"webserver.tls.cert": "/etc/pihole/tls.pem", "webserver.tls.validity": "47"})
+	if r.restarts != before {
+		t.Fatal("FTL restarted although it never loaded the new files and no setting changed")
+	}
+	_ = f.Restore(ctx, map[string]string{"webserver.tls.cert": "/etc/pihole/tls.pem", "webserver.tls.validity": "47", "local-https.applied": "true"})
+	if r.restarts != before+1 {
+		t.Fatal("FTL must restart when it was restarted with the new files")
+	}
 	// Unreadable file: no setting change, no restart.
 	r2 := &fakeFTL{cfg: map[string]string{"webserver.tls.cert": "/x", "webserver.tls.validity": "0"}}
 	f2 := f
