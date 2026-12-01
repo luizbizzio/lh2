@@ -52,8 +52,11 @@ for (const c of cases) {
     outcome = body && body.startsWith('ok-') ? 'accept' : 'reject';
     detail = `HTTP ${resp?.status()} ${body}`;
   } catch (e) {
-    outcome = 'reject';
     detail = String(e.message).split('\n')[0];
+    // Only a certificate error counts as a rejection. Anything else
+    // (connection refused, DNS failure, timeout) means the test setup is
+    // broken and must not be mistaken for enforcement.
+    outcome = /CERT|SEC_ERROR|SSL_ERROR|MOZILLA_PKIX|certificate/i.test(detail) ? 'reject' : 'error';
   }
   await page.close();
   const ok = outcome === c.expect;

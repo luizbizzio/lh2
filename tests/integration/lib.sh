@@ -50,6 +50,7 @@ free_port_53() {
   printf '[Resolve]\nDNSStubListener=no\nDNS=1.1.1.1 9.9.9.9\n' | sudo tee /etc/systemd/resolved.conf.d/no-stub.conf >/dev/null
   sudo systemctl restart systemd-resolved
   sudo ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+  grep -q "$(hostname)" /etc/hosts || echo "127.0.1.1 $(hostname)" | sudo tee -a /etc/hosts >/dev/null
 }
 
 install_pihole() {
@@ -64,8 +65,16 @@ install_pihole() {
 [webserver]
   port = "80o,443os,[::]:80o,[::]:443os"
 EOF
-  curl -fsSL https://install.pi-hole.net -o /tmp/basic-install.sh
-  sudo PIHOLE_SKIP_OS_CHECK=true bash /tmp/basic-install.sh --unattended
+  curl -fsSL --retry 3 https://install.pi-hole.net -o /tmp/basic-install.sh
+  # The installer downloads FTL from GitHub releases, which occasionally
+  # fails transiently on CI runners; retry the whole installer.
+  local ok=0
+  for attempt in 1 2 3; do
+    if sudo PIHOLE_SKIP_OS_CHECK=true bash /tmp/basic-install.sh --unattended; then ok=1; break; fi
+    echo "Pi-hole installer failed (attempt $attempt); retrying in 20 s"
+    sleep 20
+  done
+  [ "$ok" = 1 ] || fail "Pi-hole installer failed three times"
   pihole-FTL --version
   wait_for dig +time=1 +tries=1 @127.0.0.1 pi.hole || fail "Pi-hole DNS did not start"
 }

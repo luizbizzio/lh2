@@ -62,6 +62,9 @@ func WaitForCertificate(ctx context.Context, addr, serverName string, root, want
 			return nil
 		case err == nil:
 			last = fmt.Errorf("%w (serial %s, expected %s)", ErrWrongCertificate, got.SerialNumber.Text(16), want.SerialNumber.Text(16))
+		case ctx.Err() != nil && last != nil:
+			// The deadline cut this attempt short; keep the more
+			// informative result of the previous attempt.
 		default:
 			last = err
 		}

@@ -201,6 +201,8 @@ Line references below are `local-https.sh:<line>` unless another file is named.
 
 **Security property:** the expected hash and the script come from the same origin and are updated together, so this is an **integrity check, not authentication**.
 
+**Limitation found in CI (2026-12-01):** on a machine without a controlling terminal (GitHub Actions; some automation), `[ -r /dev/tty ]` succeeds, but opening `/dev/tty` fails with "No such device or address". The final `exec </dev/tty …` in `run_installer_interactive` (`install.sh:124-131`) then aborts the installation after the binary was installed. The 2.0 installer must not depend on `/dev/tty` being openable.
+
 **v1 `--update` contract that any 2.0 delivery to existing users must satisfy** (`:828-946`):
 1. GET `LOCAL_HTTPS_SOURCE_URL` (default `.../local-https/main/local-https.sh`) and extract `VERSION="X.Y.Z"` using the strict regex `^[0-9]+(\.[0-9]+){2}$`. A pre-release suffix makes the comparison fail, so it is reported as "installed is newer" and nothing happens.
 2. GET `LOCAL_HTTPS_INSTALLER_URL` (default `.../main/install.sh`). It must start with `#!`, contain the literal `EXPECTED_SHA256_DEFAULT=`, and pass `bash -n`.

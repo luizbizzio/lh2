@@ -21,8 +21,15 @@ install_pihole
 
 step "Install Local HTTPS v1.1.2 from the pinned commit"
 curl -fsSL "$RAW/install.sh" -o /tmp/v1-install.sh
-sudo LOCAL_HTTPS_SOURCE_URL="$RAW/local-https.sh" LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_AUTO_PIHOLE=1 \
-  LOCAL_HTTPS_DOMAIN=pi.hole bash /tmp/v1-install.sh
+# v1's install.sh installs the script, then execs it with /dev/tty
+# redirections. On machines without a controlling terminal (CI, some
+# automation) /dev/tty exists but cannot be opened, so that final exec
+# fails (a v1 limitation, see docs/audit/v1-baseline.md). Install with
+# LOCAL_HTTPS_UPDATE_ONLY=1, then run the exact command v1 would exec,
+# without the redirection.
+sudo LOCAL_HTTPS_SOURCE_URL="$RAW/local-https.sh" LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_UPDATE_ONLY=1 bash /tmp/v1-install.sh
+sudo env LOCAL_HTTPS_BOOTSTRAP=1 LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_AUTO_PIHOLE=1 LOCAL_HTTPS_DOMAIN=pi.hole \
+  /usr/local/sbin/local-https --install < /dev/null
 /usr/local/sbin/local-https --version | grep -q "local-https 1.1.2" || fail "v1 not installed"
 [ "$(sudo pihole-FTL --config webserver.tls.cert)" = "$DIR/server.pem" ] || fail "v1 did not configure FTL"
 systemctl is-enabled --quiet local-https-renew.timer || fail "v1 timer missing"

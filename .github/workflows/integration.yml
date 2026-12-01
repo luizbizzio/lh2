@@ -144,21 +144,20 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-      - name: Server, hosts entries and trust (this runner only)
+      # GitHub's Windows runners stop background processes at the end of
+      # each step, so the server and the browsers run in one step.
+      - name: Server, trust (this runner only), Chrome and Edge
         shell: pwsh
         run: |
           go build -trimpath -o nctest.exe ./tools/nctest
           $work = Join-Path $env:RUNNER_TEMP "nc"
           New-Item -ItemType Directory -Force $work | Out-Null
-          Start-Process -FilePath ".\nctest.exe" -ArgumentList "-out", $work -RedirectStandardError "$work\server.log"
+          $server = Start-Process -FilePath ".\nctest.exe" -ArgumentList "-out", $work -RedirectStandardError "$work\server.log" -PassThru
           for ($i = 0; $i -lt 60 -and -not (Test-Path "$work\ready"); $i++) { Start-Sleep 1 }
           if (-not (Test-Path "$work\ready")) { Get-Content "$work\server.log"; throw "nctest did not start" }
           Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "127.0.0.1 pi.hole bank.example.com"
           certutil -addstore -f Root "$work\root.cer"
-      - name: Chrome and Edge
-        shell: pwsh
-        working-directory: tests/browser
-        run: |
+          Push-Location tests/browser
           npm ci --no-audit --no-fund
           $results = Join-Path $env:GITHUB_WORKSPACE "browser-results-windows.jsonl"
           $fail = $false
@@ -166,6 +165,9 @@ jobs:
             node nc.mjs chromium --channel $ch --skip-local-ip | Tee-Object -FilePath $results -Append
             if ($LASTEXITCODE -ne 0) { $fail = $true }
           }
+          Pop-Location
+          Get-Content "$work\server.log"
+          Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
           if ($fail) { throw "a browser did not behave as expected" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
