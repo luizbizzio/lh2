@@ -271,6 +271,16 @@ func (a *App) cmdAddCert(o *opts) int {
 	if h := o.value("--health"); h != "" {
 		c.Health = &config.Health{Address: h}
 	}
+	if o.has("--compatibility-mode") {
+		if cfg.Profile != config.ProfileStandard {
+			a.ui.Error("compatibility mode exists only for new installations (migrated v1 installations have no name constraints)")
+			return ExitError
+		}
+		if !a.approveCompatibility(o, "Certificate "+id, "requested with --compatibility-mode") {
+			return ExitError
+		}
+		c.Constraints = config.ConstraintsCompatibility
+	}
 	cfg.Certificates = append(cfg.Certificates, c)
 	if err := cfg.Validate(); err != nil {
 		a.ui.Error("%v", err)

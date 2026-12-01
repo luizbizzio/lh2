@@ -81,7 +81,7 @@ var v1Files = []string{platform.LegacyRootCert, platform.LegacyRootKey, platform
 	platform.LegacyServerPEM, platform.LegacyServerPFX, platform.LegacyPFXPass}
 
 var (
-	reInter   = regexp.MustCompile(`^ca/intermediate-[0-9a-f]{1,40}\.(crt|key)$`)
+	reInter   = regexp.MustCompile(`^ca/(compat-)?intermediate-[0-9a-f]{1,40}\.(crt|key)$`)
 	reGen     = regexp.MustCompile(`^private/certs/[a-z0-9][a-z0-9-]{0,62}/[0-9a-f]{1,40}/(key|cert|chain)\.pem$`)
 	reSecret  = regexp.MustCompile(`^private/secrets/[a-z0-9][a-z0-9-]{0,62}\.pfx-pass$`)
 	fixedSlot = map[string]func(platform.Paths) string{
@@ -92,7 +92,10 @@ var (
 		"ca/root.crt":            func(p platform.Paths) string { return filepath.Join(p.CADir, "root.crt") },
 		"ca/root.key":            func(p platform.Paths) string { return filepath.Join(p.CADir, "root.key") },
 		"ca/intermediate.json":   func(p platform.Paths) string { return filepath.Join(p.CADir, "intermediate.json") },
-		"legacy/state.env":       func(p platform.Paths) string { return p.LegacyStateEnv },
+		"ca/compat-intermediate.json": func(p platform.Paths) string {
+			return filepath.Join(p.CADir, "compat-intermediate.json")
+		},
+		"legacy/state.env": func(p platform.Paths) string { return p.LegacyStateEnv },
 	}
 )
 

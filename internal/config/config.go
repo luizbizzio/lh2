@@ -148,6 +148,33 @@ type Certificate struct {
 	// Reload is an argv (no shell) run after files change.
 	Reload []string `json:"reload,omitempty"`
 	Health *Health  `json:"health,omitempty"`
+	// Constraints selects the intermediate CA (standard profile only):
+	// empty or "strict" uses the intermediate with critical name
+	// constraints (default); "compatibility" uses a separate, narrowly
+	// scoped intermediate whose constraints are non-critical, for services
+	// that cannot parse critical ones. Only set by an explicit opt-in
+	// (ADR 0012).
+	Constraints string `json:"constraints,omitempty"`
+}
+
+// Name-constraint modes (ADR 0012).
+const (
+	ConstraintsStrict        = "strict"
+	ConstraintsCompatibility = "compatibility"
+)
+
+// Compatibility reports whether c uses the compatibility intermediate.
+func (c *Certificate) Compatibility() bool { return c.Constraints == ConstraintsCompatibility }
+
+// CompatibilityIDs lists the certificates in compatibility mode.
+func (cfg *Config) CompatibilityIDs() []string {
+	var ids []string
+	for i := range cfg.Certificates {
+		if cfg.Certificates[i].Compatibility() {
+			ids = append(ids, cfg.Certificates[i].ID)
+		}
+	}
+	return ids
 }
 
 // Kind names the integration that consumes a certificate.
@@ -416,6 +443,15 @@ func (cfg *Config) validateCertificates() []error {
 			add("%s: duplicate id", where)
 		}
 		ids[c.ID] = true
+		switch c.Constraints {
+		case "", ConstraintsStrict:
+		case ConstraintsCompatibility:
+			if cfg.Profile != ProfileStandard {
+				add("%s: compatibility mode exists only on the standard profile (migrated v1 installations have no name constraints)", where)
+			}
+		default:
+			add("%s: constraints must be %q or %q", where, ConstraintsStrict, ConstraintsCompatibility)
+		}
 		if !c.Kind.valid() {
 			add("%s: unknown kind %q", where, c.Kind)
 		}

@@ -19,12 +19,14 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/backup"
+	"github.com/luizbizzio/local-https/internal/ca"
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/formats"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/ledger"
 	"github.com/luizbizzio/local-https/internal/lock"
+	"github.com/luizbizzio/local-https/internal/pki"
 	"github.com/luizbizzio/local-https/internal/platform"
 	"github.com/luizbizzio/local-https/internal/renewal"
 	"github.com/luizbizzio/local-https/internal/secret"
@@ -193,9 +195,15 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 		a.ui.Warn("%s", w)
 	}
 	host := a.discoverHost(ctx, cfg.Identity.Tailscale)
+	var compat *pki.Issuer
+	var compatErr error
+	if len(cfg.CompatibilityIDs()) > 0 {
+		compat, compatErr = a.compatibilityIssuer(cfg, is, host, st, led, now, !dry)
+	}
 	save := func() error { return st.Save(a.Paths.StateFile, a.PublicSpec) }
 	e := &renewal.Engine{
-		Paths: a.Paths, Cfg: cfg, State: st, Issuer: is, Now: now, Force: force, DryRun: dry,
+		Paths: a.Paths, Cfg: cfg, State: st, Issuer: is, CompatIssuer: compat, CompatErr: compatErr,
+		Now: now, Force: force, DryRun: dry,
 		Runner: a.Runner, Getenv: a.Getenv, Log: engineLog{a.ui},
 		Services: a.serviceBuilder(ctx, cfg), Ledger: led, LedgerDamaged: lerr, Save: save,
 		PrivateSpec: a.PrivateSpec, PublicSpec: a.PublicSpec, DirSpec: a.DirSpec,
@@ -264,6 +272,7 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 		h := led.Head()
 		st.LedgerHead = &state.LedgerHead{Count: h.Count, Hash: h.Hash}
 	}
+	a.retireUnusedCompatibility(cfg, st)
 	if err := save(); err != nil {
 		a.ui.Error("save state: %v", err)
 		return ExitError
@@ -371,4 +380,78 @@ func (a *App) currentLeaf(cfg *config.Config, id string) *x509.Certificate {
 		return nil
 	}
 	return c
+}
+
+// compatibilityIssuer loads (creating or narrowing it when needed) the
+// compatibility-mode intermediate for the certificates that opted in
+// (ADR 0012). Errors affect only those certificates.
+func (a *App) compatibilityIssuer(cfg *config.Config, strict *pki.Issuer, host renewal.Host, st *state.State, led *ledger.Ledger, now time.Time, allowReissue bool) (*pki.Issuer, error) {
+	scope, err := renewal.CompatibilityScope(cfg, host, strict.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if len(scope.DNS) == 0 && len(scope.IP) == 0 {
+		return nil, errors.New("the certificates in compatibility mode have no approved names or addresses")
+	}
+	store := a.store()
+	is, ist, err := store.CompatibilityIssuer(cfg, scope, now, allowReissue)
+	if err != nil {
+		a.ui.Warn("Compatibility mode: %v", err)
+		return nil, err
+	}
+	if led != nil {
+		if err := backup.CheckCert(led, is.Cert); err != nil {
+			a.ui.Error("The compatibility-mode intermediate CA is recorded as compromised (%v). Run: local-https --recover --intermediate", err)
+			return nil, err
+		}
+	}
+	if ist.Reissued {
+		a.ui.OK("Compatibility-mode intermediate CA issued (%s); its name constraints are non-critical and cover only %s.", ist.Reason, describeScope(is.Scope))
+		st.AddEvent(now, "compat-intermediate-issued", "", ist.Reason)
+		_ = store.PruneLine(ca.Compatibility)
+	}
+	for _, w := range ist.Warnings {
+		a.ui.Warn("%s", w)
+	}
+	return is, nil
+}
+
+// retireUnusedCompatibility deletes the compatibility intermediate once no
+// certificate is configured for it or still issued by it.
+func (a *App) retireUnusedCompatibility(cfg *config.Config, st *state.State) {
+	if cfg.Profile != config.ProfileStandard || len(cfg.CompatibilityIDs()) > 0 {
+		return
+	}
+	store := a.store()
+	cur, err := store.CurrentLine(ca.Compatibility)
+	if err != nil {
+		return
+	}
+	serial := pki.SerialHex(cur.SerialNumber)
+	for _, cs := range st.Certificates {
+		if cs != nil && cs.IssuerSerial == serial {
+			return
+		}
+	}
+	if err := store.RetireLine(ca.Compatibility); err != nil {
+		a.ui.Warn("delete the unused compatibility-mode intermediate CA: %v", err)
+		return
+	}
+	st.AddEvent(a.Now(), "compat-intermediate-retired", "", "no certificate uses compatibility mode")
+	a.ui.OK("No certificate uses compatibility mode any more; its intermediate CA key was deleted.")
+}
+
+func describeScope(sc *pki.Scope) string {
+	if sc == nil {
+		return "nothing"
+	}
+	parts := append([]string{}, sc.DNS...)
+	for _, p := range sc.IP {
+		if p.Bits() == p.Addr().BitLen() {
+			parts = append(parts, p.Addr().String())
+		} else {
+			parts = append(parts, p.String())
+		}
+	}
+	return strings.Join(parts, ", ")
 }

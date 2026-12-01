@@ -161,3 +161,24 @@ func SANKey(dns []string, ips []netip.Addr) string {
 	slices.Sort(is)
 	return strings.Join(d, ",") + "|" + strings.Join(is, ",")
 }
+
+// CompatibilityScope is the name-constraint scope of the compatibility
+// intermediate (ADR 0012): exactly the DNS names of the certificates in
+// compatibility mode and each of their addresses as a single /32 or /128.
+// strict is the strict intermediate's scope, which already filtered the
+// names, so the result is never wider than the approved scope.
+func CompatibilityScope(cfg *config.Config, h Host, strict *pki.Scope) (pki.Scope, error) {
+	var sc pki.Scope
+	for i := range cfg.Certificates {
+		c := &cfg.Certificates[i]
+		if !c.Compatibility() {
+			continue
+		}
+		d := Desire(cfg, c, h, strict)
+		sc.DNS = append(sc.DNS, d.DNS...)
+		for _, a := range d.IPs {
+			sc.IP = append(sc.IP, netip.PrefixFrom(a, a.BitLen()))
+		}
+	}
+	return sc.Normalize()
+}

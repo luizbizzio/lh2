@@ -81,9 +81,13 @@ type Engine struct {
 	Cfg    *config.Config
 	State  *state.State
 	Issuer *pki.Issuer
-	Now    time.Time
-	Force  bool
-	DryRun bool
+	// CompatIssuer signs certificates in compatibility mode (ADR 0012);
+	// nil when none is configured or it is unavailable (CompatErr says why).
+	CompatIssuer *pki.Issuer
+	CompatErr    error
+	Now          time.Time
+	Force        bool
+	DryRun       bool
 	// ReadOnly decides without reading private keys (for --check and
 	// --status run by unprivileged users); it implies DryRun.
 	ReadOnly bool
@@ -183,6 +187,16 @@ func (e *Engine) mayReuse(spki, cert string) error {
 	return e.ledgerCheck(spki, cert)
 }
 
+// issuerFor returns the intermediate that signs c: the compatibility
+// intermediate for certificates in compatibility mode, otherwise the
+// strict one. It never falls back from one to the other.
+func (e *Engine) issuerFor(c *config.Certificate) *pki.Issuer {
+	if c.Compatibility() {
+		return e.CompatIssuer
+	}
+	return e.Issuer
+}
+
 func (e *Engine) scope() *pki.Scope {
 	if e.Issuer != nil {
 		return e.Issuer.Scope
@@ -253,7 +267,7 @@ func (e *Engine) Decide(c *config.Certificate, h Host) Decision {
 	} else if SANKey(cur.DNSNames, curIPs) != SANKey(d.Desired.DNS, d.Desired.IPs) {
 		d.Due, d.Reasons = true, append(d.Reasons, "names or addresses changed")
 	}
-	if e.Issuer != nil && cur.IssuerSerial != pki.SerialHex(e.Issuer.Cert.SerialNumber) {
+	if is := e.issuerFor(c); is != nil && cur.IssuerSerial != pki.SerialHex(is.Cert.SerialNumber) {
 		d.Due, d.Reasons = true, append(d.Reasons, "issuing CA changed")
 	}
 	if !e.ReadOnly && cur.KeySPKISHA256 != "" {
@@ -276,11 +290,14 @@ func (e *Engine) Run(ctx context.Context, h Host, ids []string) ([]Result, error
 			return nil, err
 		}
 	}
-	if e.Issuer != nil {
-		if err := e.ledgerCheck("", pki.FingerprintHex(e.Issuer.Cert)); err != nil {
-			return nil, fmt.Errorf("the issuing CA is recorded as compromised; run local-https --recover: %w", err)
+	for _, is := range []*pki.Issuer{e.Issuer, e.CompatIssuer} {
+		if is == nil {
+			continue
 		}
-		if err := e.ledgerCheck("", pki.FingerprintHex(e.Issuer.Root)); err != nil {
+		if err := e.ledgerCheck("", pki.FingerprintHex(is.Cert)); err != nil {
+			return nil, fmt.Errorf("the issuing CA is recorded as compromised; run local-https --recover --intermediate: %w", err)
+		}
+		if err := e.ledgerCheck("", pki.FingerprintHex(is.Root)); err != nil {
 			return nil, fmt.Errorf("the Root CA is recorded as compromised; run local-https --recover --root: %w", err)
 		}
 	}
@@ -413,7 +430,10 @@ func (e *Engine) runOne(ctx context.Context, c *config.Certificate, h Host) Resu
 		}
 	}
 	if txn == nil && r.Decision.Due {
-		if e.Issuer == nil {
+		if e.issuerFor(c) == nil {
+			if c.Compatibility() {
+				return e.fail(c, &r, fmt.Errorf("the compatibility-mode intermediate CA is not available: %v", e.CompatErr))
+			}
 			return e.fail(c, &r, errors.New("no issuer available"))
 		}
 		cs, err := e.issue(c, r.Decision.Desired, cur)
@@ -501,7 +521,7 @@ func (e *Engine) stagedUsable(c *config.Certificate, cand *state.CertState, d De
 	if !e.Now.Before(cand.NotAfter.Add(-e.Cfg.Policy.RenewBefore.Std())) {
 		return false
 	}
-	if e.Issuer != nil && cand.IssuerSerial != pki.SerialHex(e.Issuer.Cert.SerialNumber) {
+	if is := e.issuerFor(c); is != nil && cand.IssuerSerial != pki.SerialHex(is.Cert.SerialNumber) {
 		return false
 	}
 	var ips []netip.Addr

@@ -117,7 +117,8 @@ func (a *App) cmdRecover(o *opts) int {
 		a.ui.Println("  can issue certificates those devices trust for ANY website.")
 	}
 	if inter {
-		a.ui.Println("- The intermediate CA is recorded as compromised and replaced.")
+		a.ui.Println("- The intermediate CA (and the compatibility-mode one, if used) is recorded as compromised and replaced;")
+		a.ui.Println("  every certificate it signed is reissued and deployed.")
 	}
 	if len(ids) > 0 {
 		a.ui.Println("- New keys and certificates for: " + strings.Join(ids, ", ") + "; the old ones are recorded and deleted.")
@@ -232,6 +233,10 @@ func (a *App) cmdRecover(o *opts) int {
 				a.ui.Warn("delete old intermediate keys: %v", err)
 			}
 			a.ui.OK("New intermediate CA issued (expires %s).", n.NotAfter.UTC().Format("2006-01-02"))
+			if _, err := a.renewCompatibilityLine(cfg, signer, now); err != nil {
+				a.ui.Error("%v", err)
+				return ExitError
+			}
 		}
 		if root {
 			if newRoot, err = store.LoadRoot(cfg.Profile); err != nil {
@@ -248,9 +253,17 @@ func (a *App) cmdRecover(o *opts) int {
 	if code != ExitOK {
 		return code
 	}
-	if len(ids) > 0 {
+	// Certificates signed by a replaced CA are reissued too (their keys are
+	// not recorded unless they were named).
+	reissue := ids
+	if (inter || root) && len(reissue) == 0 {
+		for _, c := range cfg.Certificates {
+			reissue = append(reissue, c.ID)
+		}
+	}
+	if len(reissue) > 0 {
 		a.ui.Step("Issuing and deploying replacement certificates")
-		code = a.renew(cfg, ids, true, false)
+		code = a.renew(cfg, reissue, true, false)
 	}
 	if n := a.purgeCompromised(); n > 0 {
 		a.ui.OK("Deleted %d stored file(s) holding recorded material (best effort; see docs/security/root-key.md about SSDs).", n)

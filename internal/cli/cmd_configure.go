@@ -92,6 +92,9 @@ func (a *App) cmdConfigure(o *opts) int {
 		return ExitError
 	}
 	cfg := in.cfg
+	if o.has("--strict-mode") {
+		return a.switchToStrict(ctx, cfg)
+	}
 	if o.value("--domain") != "" || (a.ui.interactive && a.Getenv("LOCAL_HTTPS_DOMAIN") == "") {
 		domain, _, err := a.resolveDomain(ctx, o, cfg.Identity.Domain)
 		if err != nil {
@@ -146,6 +149,19 @@ func (a *App) configureIntegrations(ctx context.Context, cfg *config.Config, o *
 			if a.ui.interactive {
 				apply = a.ui.Confirm("Apply HTTPS to Pi-hole now?", false)
 			}
+			constraints := ""
+			if apply && kind == config.KindPiholeFTL && cfg.Profile == config.ProfileStandard {
+				// Strict by default; compatibility mode only with explicit
+				// approval (ADR 0012). Never falls back to root signing.
+				if need, why := a.piholeNeedsCompatibility(ctx, pi); need {
+					if a.approveCompatibility(o, "Pi-hole FTL", why) {
+						constraints = config.ConstraintsCompatibility
+					} else {
+						apply = false
+						a.ui.Info("Pi-hole keeps its own certificate. Everything else is unchanged.")
+					}
+				}
+			}
 			if apply && kind == config.KindLighttpd {
 				if err := a.ensureLighttpdOpenSSL(ctx); err != nil {
 					a.ui.Error("%v", err)
@@ -155,10 +171,11 @@ func (a *App) configureIntegrations(ctx context.Context, cfg *config.Config, o *
 			switch {
 			case !apply && a.ui.interactive:
 				a.ui.Info("Skipping Pi-hole deploy.")
-			case !apply:
+			case !apply && !truthy(a.Getenv("LOCAL_HTTPS_AUTO_PIHOLE")):
 				a.ui.Info("Pi-hole detected. Skipping automatic configuration (set LOCAL_HTTPS_AUTO_PIHOLE=1 or run local-https --configure).")
+			case !apply:
 			default:
-				id, err := a.addServiceCert(cfg, kind)
+				id, err := a.addServiceCert(cfg, kind, constraints)
 				if err != nil {
 					a.ui.Error("%v", err)
 					return ExitError
@@ -227,7 +244,7 @@ func (a *App) ensureLighttpdOpenSSL(ctx context.Context) error {
 // keep v1's single certificate and add the service to it; new installations
 // get a separate certificate and key per service, readable only by that
 // service's account.
-func (a *App) addServiceCert(cfg *config.Config, kind config.Kind) (string, error) {
+func (a *App) addServiceCert(cfg *config.Config, kind config.Kind, constraints string) (string, error) {
 	if cfg.Profile == config.ProfileLegacyV1 {
 		c := cfg.Find(migration.LegacyCertID)
 		if c == nil {
@@ -248,14 +265,17 @@ func (a *App) addServiceCert(cfg *config.Config, kind config.Kind) (string, erro
 	default:
 		return "", fmt.Errorf("unsupported service %s", kind)
 	}
-	if cfg.Find(id) != nil {
-		return id, nil
+	if c := cfg.Find(id); c != nil {
+		if constraints != "" {
+			c.Constraints = constraints
+		}
+		return id, cfg.Validate()
 	}
 	dir := filepath.Join(a.Paths.DeployDir, id)
 	if err := a.ensureServiceDir(dir, group); err != nil {
 		return "", err
 	}
-	cfg.Certificates = append(cfg.Certificates, config.Certificate{ID: id, Kind: kind, HostIdentity: true,
+	cfg.Certificates = append(cfg.Certificates, config.Certificate{ID: id, Kind: kind, HostIdentity: true, Constraints: constraints,
 		Outputs: []config.Output{{Format: format, Path: filepath.Join(dir, file), Owner: "root", Group: group, Mode: "0640"}}})
 	return id, cfg.Validate()
 }

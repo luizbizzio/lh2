@@ -187,3 +187,32 @@ func TLSEndpoints(spec string) ([]TLSEndpoint, error) {
 
 // ErrNoTLSPort means Pi-hole has no HTTPS listener configured.
 var ErrNoTLSPort = errors.New("Pi-hole has no HTTPS port configured (add a port with the 's' flag, such as 443s, to webserver.port)")
+
+// TLS libraries Pi-hole FTL can be built with.
+const (
+	TLSMbed    = "mbedtls"
+	TLSOpenSSL = "openssl"
+)
+
+// TLSLibrary reports which TLS library this FTL build uses, and why. FTL
+// 6.x links mbed TLS, which cannot parse certificates with critical name
+// constraints (Mbed-TLS/mbedtls#8759); FTL's development branch moved to
+// OpenSSL 3 (pi-hole/FTL#2941). The build information of `pihole-FTL -vv`
+// decides when it names a library; otherwise a 6.x version means mbed TLS.
+// An empty result means unknown.
+func TLSLibrary(ctx context.Context, r execx.Runner, version string) (lib, evidence string) {
+	if res, err := r.Run(ctx, "pihole-FTL", "-vv"); err == nil {
+		out := strings.ToLower(string(res.Stdout) + "\n" + string(res.Stderr))
+		switch {
+		case strings.Contains(out, "mbed"):
+			return TLSMbed, "pihole-FTL -vv reports mbed TLS"
+		case strings.Contains(out, "openssl"):
+			return TLSOpenSSL, "pihole-FTL -vv reports OpenSSL"
+		}
+	}
+	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if v == "6" || strings.HasPrefix(v, "6.") {
+		return TLSMbed, "FTL " + strings.TrimSpace(version) + " (6.x releases use mbed TLS)"
+	}
+	return "", ""
+}

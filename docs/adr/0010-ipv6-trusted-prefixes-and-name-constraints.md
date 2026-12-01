@@ -20,6 +20,7 @@ scope. Unfiltered churn would cause constant renewals and constraint violations.
   - capped at `LOCAL_HTTPS_SAN_MAX_IPS` (default 20).
 - Interactive install and configure list detected global IPv6 prefixes (/64 unless configured otherwise) and ask whether to trust them.
 - **Name constraints (new hierarchy):** permitted IP ranges = trusted prefixes; permitted DNS = the configured domain, the short hostname, detected Tailscale tailnet suffix and short name, and explicitly allowed names. Names or addresses discovered later are **not** added automatically: status and doctor report them, and an explicit command expands the scope, which reissues the intermediate (requires the root key).
+- **Compatibility intermediate (ADR 0012):** when a certificate is in compatibility mode, its separate intermediate permits only that certificate's exact DNS names and each of its addresses as a single `/32` or `/128`, never whole prefixes.
 - **Policy check** enforces the same scope before signing, independently of the X.509 extension.
 - **Legacy profile:** v1's address filter (`ip_ok_for_san`) is replicated exactly, except that temporary and deprecated IPv6 addresses are ignored to avoid renewal churn. Trusted prefixes are opt-in.
 - Health checks try `127.0.0.1`, `[::1]` and the service's bind addresses; Pi-hole `webserver.port` entries such as `[::]:443s` are parsed; IPv6 URLs are printed in brackets.

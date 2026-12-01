@@ -37,17 +37,19 @@ type caReport struct {
 }
 
 type certReport struct {
-	ID        string    `json:"id"`
-	Kind      string    `json:"kind"`
-	Serial    string    `json:"serial,omitempty"`
-	NotAfter  time.Time `json:"not_after,omitzero"`
-	DaysLeft  int       `json:"days_left"`
-	DNSNames  []string  `json:"dns_names,omitempty"`
-	IPs       []string  `json:"ips,omitempty"`
-	Outputs   []string  `json:"outputs,omitempty"`
-	Due       bool      `json:"renewal_needed"`
-	Reasons   []string  `json:"reasons,omitempty"`
-	LastError string    `json:"last_error,omitempty"`
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// Constraints is "strict" or "compatibility" (standard profile).
+	Constraints string    `json:"constraints,omitempty"`
+	Serial      string    `json:"serial,omitempty"`
+	NotAfter    time.Time `json:"not_after,omitzero"`
+	DaysLeft    int       `json:"days_left"`
+	DNSNames    []string  `json:"dns_names,omitempty"`
+	IPs         []string  `json:"ips,omitempty"`
+	Outputs     []string  `json:"outputs,omitempty"`
+	Due         bool      `json:"renewal_needed"`
+	Reasons     []string  `json:"reasons,omitempty"`
+	LastError   string    `json:"last_error,omitempty"`
 	// LastDeploy is the time of the last successful deployment.
 	LastDeploy   time.Time `json:"last_deploy,omitzero"`
 	Interruption string    `json:"last_interruption,omitempty"`
@@ -56,14 +58,18 @@ type certReport struct {
 }
 
 type statusReport struct {
-	Version      string            `json:"version"`
-	Installed    bool              `json:"installed"`
-	Profile      string            `json:"profile,omitempty"`
-	Config       string            `json:"config,omitempty"`
-	Hostname     string            `json:"hostname"`
-	IPs          []string          `json:"ips"`
-	Root         *caReport         `json:"root_ca,omitempty"`
-	Intermediate *caReport         `json:"intermediate_ca,omitempty"`
+	Version      string    `json:"version"`
+	Installed    bool      `json:"installed"`
+	Profile      string    `json:"profile,omitempty"`
+	Config       string    `json:"config,omitempty"`
+	Hostname     string    `json:"hostname"`
+	IPs          []string  `json:"ips"`
+	Root         *caReport `json:"root_ca,omitempty"`
+	Intermediate *caReport `json:"intermediate_ca,omitempty"`
+	// SecurityMode describes strict or compatibility mode (ADR 0012) or
+	// legacy-direct issuance.
+	SecurityMode string            `json:"security_mode,omitempty"`
+	Compat       *caReport         `json:"compatibility_intermediate_ca,omitempty"`
 	Certificates []certReport      `json:"certificates"`
 	InstalledAt  time.Time         `json:"installed_at,omitzero"`
 	LastRunAt    time.Time         `json:"last_run_at,omitzero"`
@@ -119,6 +125,7 @@ func (a *App) statusV2(r *statusReport, cfg *config.Config, now time.Time) {
 			r.Root.KeyOnline = &online
 		}
 	}
+	var compatIssuer *pki.Issuer
 	is, err := store.PublicIssuer(cfg)
 	if err != nil {
 		r.Warnings = append(r.Warnings, "issuer: "+err.Error())
@@ -131,6 +138,29 @@ func (a *App) statusV2(r *statusReport, cfg *config.Config, now time.Time) {
 			}
 		}
 		r.Intermediate = ir
+	}
+	switch ids := cfg.CompatibilityIDs(); {
+	case cfg.Profile != config.ProfileStandard:
+		r.SecurityMode = "legacy-direct (migrated v1: the root signs certificates, no name constraints)"
+	case len(ids) == 0:
+		r.SecurityMode = "strict (critical name constraints)"
+	default:
+		r.SecurityMode = "strict, with compatibility mode (non-critical name constraints) for: " + strings.Join(ids, ", ")
+	}
+	if cfg.Profile == config.ProfileStandard && is != nil {
+		if ci, err := store.PublicLineIssuer(cfg, ca.Compatibility, is.Root); err == nil {
+			cr := &caReport{Subject: ci.Cert.Subject.CommonName, SHA256: pki.FingerprintColon(ci.Cert), NotAfter: ci.Cert.NotAfter}
+			if ci.Scope != nil {
+				cr.ScopeDNS = ci.Scope.DNS
+				for _, p := range ci.Scope.IP {
+					cr.ScopeIP = append(cr.ScopeIP, p.String())
+				}
+			}
+			r.Compat = cr
+			compatIssuer = ci
+		} else if len(cfg.CompatibilityIDs()) > 0 {
+			r.Warnings = append(r.Warnings, "compatibility mode is enabled but its intermediate CA does not exist yet; run local-https --renew")
+		}
 	}
 	st, err := state.Load(a.Paths.StateFile)
 	if err != nil {
@@ -151,11 +181,17 @@ func (a *App) statusV2(r *statusReport, cfg *config.Config, now time.Time) {
 			r.Warnings = append(r.Warnings, fmt.Sprintf("The intermediate CA expires in %d days and the root key is offline: run local-https --renew-intermediate --root-backup FILE", int(left.Hours()/24)))
 		}
 	}
-	e := &renewal.Engine{Paths: a.Paths, Cfg: cfg, State: st, Issuer: is, Now: now, ReadOnly: true}
+	e := &renewal.Engine{Paths: a.Paths, Cfg: cfg, State: st, Issuer: is, CompatIssuer: compatIssuer, Now: now, ReadOnly: true}
 	host := a.discoverHost(context.Background(), false)
 	for i := range cfg.Certificates {
 		c := &cfg.Certificates[i]
 		cr := certReport{ID: c.ID, Kind: string(c.Kind)}
+		if cfg.Profile == config.ProfileStandard {
+			cr.Constraints = config.ConstraintsStrict
+			if c.Compatibility() {
+				cr.Constraints = config.ConstraintsCompatibility
+			}
+		}
 		for _, o := range c.Outputs {
 			cr.Outputs = append(cr.Outputs, string(o.Format)+":"+o.Path)
 		}
@@ -230,6 +266,17 @@ func (a *App) printStatus(r statusReport) {
 		u.KV("Approved names", strings.Join(r.Intermediate.ScopeDNS, ", "))
 		u.KV("Trusted networks", strings.Join(r.Intermediate.ScopeIP, ", "))
 	}
+	if r.Compat != nil {
+		u.Section("Compatibility-mode intermediate CA (non-critical name constraints)")
+		u.KV("Subject", r.Compat.Subject)
+		u.KV("Expires", r.Compat.NotAfter.UTC().Format("2006-01-02"))
+		u.KV("Names", strings.Join(r.Compat.ScopeDNS, ", "))
+		u.KV("Addresses", strings.Join(r.Compat.ScopeIP, ", "))
+	}
+	if r.SecurityMode != "" {
+		u.Section("Security mode")
+		u.Println(r.SecurityMode)
+	}
 	if len(r.LegacyState) > 0 {
 		u.Section("State (v1)")
 		for _, k := range []string{"installed_at", "last_run_at", "domain", "applied_targets", "autorenew_method", "cert_renewed", "server_enddate_utc"} {
@@ -248,7 +295,11 @@ func (a *App) printStatus(r statusReport) {
 			if !c.NotAfter.IsZero() {
 				exp = fmt.Sprintf("expires %s (%d days)", c.NotAfter.UTC().Format("2006-01-02"), c.DaysLeft)
 			}
-			u.Printf("- %s [%s]: %s\n", c.ID, c.Kind, exp)
+			mode := ""
+			if c.Constraints == config.ConstraintsCompatibility {
+				mode = ", compatibility mode"
+			}
+			u.Printf("- %s [%s%s]: %s\n", c.ID, c.Kind, mode, exp)
 			if len(c.DNSNames)+len(c.IPs) > 0 {
 				u.Printf("    names: %s\n", strings.Join(append(append([]string{}, c.DNSNames...), c.IPs...), ", "))
 			}

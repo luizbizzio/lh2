@@ -36,7 +36,7 @@ Trust boundaries:
 | Asset | Sensitivity | Where |
 |---|---|---|
 | Root CA private key | Critical: whoever holds it can make clients trust certificates for **any** name | `/etc/local-https/ca/root.key` (new); `/etc/ssl/servercerts/rootCA.key` (migrated); offline backup |
-| Intermediate CA private key (new installs) | High: can issue for names and IPs inside its name constraints, on clients that enforce them | `/etc/local-https/ca/intermediate.key` |
+| Intermediate CA private keys (new installs) | High: can issue for names and IPs inside its name constraints, on clients that enforce them | `/etc/local-https/ca/intermediate-<serial>.key` (strict); `/etc/local-https/ca/compat-intermediate-<serial>.key` (compatibility mode, only if opted in) |
 | Leaf private keys | Medium: impersonate one service until the certificate expires | `/etc/local-https/private/…`, deployed copies |
 | PFX passwords | Medium (protect the PFX at rest) | `/etc/local-https/private/secrets/` or `/etc/ssl/servercerts/.pfx-pass` |
 | Technitium admin credentials | High (DNS server control) | Never stored; used in memory during configuration |
@@ -56,14 +56,19 @@ Trust boundaries:
 - **Residual:** the attacker can impersonate that service until the certificate expires. Most clients do not check revocation for private CAs, and renewal does **not** invalidate older certificates. Copying a key is not detectable.
 
 ### 3.2 Stolen intermediate key (new hierarchy only)
+A new installation has a **strict** intermediate (critical name constraints)
+and, only if the administrator opted in, a separate **compatibility**
+intermediate (non-critical name constraints, scoped to the exact names and
+addresses of the certificates that need it; ADR 0012).
 - **Mitigations:**
-  - critical X.509 Name Constraints limit it to the approved local DNS names and trusted IP prefixes;
+  - X.509 Name Constraints limit the strict intermediate to the approved local DNS names and trusted IP prefixes, and the compatibility intermediate to the exact names and single addresses of its certificates;
+  - the two intermediates have separate keys, so stealing one does not affect certificates issued by the other;
   - 1-year validity;
   - `--recover --intermediate` blocks further issuance with it, creates a new intermediate (needs the root) and reissues every leaf;
   - the ledger entry prevents reuse.
 - **Residual:**
   - the attacker can issue certificates **within the constraints** until the intermediate expires;
-  - clients that do not enforce name constraints would accept any name. Enforcement is tested per client and documented (see `docs/compatibility/name-constraints.md` once it exists) and is **not** assumed universal;
+  - clients that do not enforce name constraints would accept any name. For the strict intermediate, such clients reject the chain outright (the extension is critical); for the compatibility intermediate they ignore the extension (mbedTLS does). Enforcement is tested per client and documented in `docs/compatibility/name-constraints.md` and is **not** assumed universal;
   - revocation is not reliably checked, so replacing the root is the only complete recovery.
 
 ### 3.3 Stolen Root CA key

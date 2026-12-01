@@ -12,9 +12,9 @@ actually executed, with where they ran.
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Audit, threat model, ADRs, dependency review, CI skeleton | done (CI gate pending first push) |
-| 1 | Core: buildinfo, keystore, PKI, formats, config, state, discovery, lock, CLI basics, manual targets | implemented; gate = CI green on Linux/macOS/Windows |
-| 2 | Migration, Pi-hole/Lighttpd/Technitium/Tailscale, renewal, deploy transactions, scheduler, doctor, recover, backup/restore, ledger, root backup/offline root, browser name-constraint matrix | not started |
+| 0 | Audit, threat model, ADRs, dependency review, CI skeleton | done |
+| 1 | Core: buildinfo, keystore, PKI, formats, config, state, discovery, lock, CLI basics, manual targets | done (gate met, CI run 46519158964) |
+| 2 | Migration, Pi-hole/Lighttpd/Technitium/Tailscale, renewal, deploy transactions, scheduler, doctor, recover, backup/restore, ledger, root backup/offline root, browser name-constraint matrix, strict/compatibility modes (ADR 0012) | in progress (see checklist) |
 | 3 | Windows/macOS/FreeBSD adapters, installers + `lh-verify`, updater, release tooling (no publishing), Docker | not started |
 | 4 | Extra integrations, multi-cert UX, optional DNS records, website + `/connect` | not started |
 | 5 | Security review, regression, docs, readiness report | not started |
@@ -29,7 +29,7 @@ actually executed, with where they ran.
 - [x] Go 1.27.4 installed via winget (official MSI, hash verified by winget)
 - [x] `go.mod` (module `github.com/luizbizzio/local-https`, go 1.27.0, toolchain go1.27.4), LICENSE (MPL-2.0 copied verbatim from the original), README, `.gitignore`, `.gitattributes`
 - [x] CI workflow (`.github/workflows/ci.yml`): gofmt, vet, staticcheck, govulncheck, tests on Linux/Windows/macOS, race, cross-compile matrix
-- [ ] CI green on GitHub
+- [x] CI green on GitHub (run 46519158964)
 
 ## Phase 1 checklist
 
@@ -45,7 +45,7 @@ actually executed, with where they ran.
 - [x] `internal/ca`: hierarchy creation, crash-safe intermediate rotation (generation files plus pointer written last), offline-root warning, legacy profile, key-free public issuer for status/check
 - [x] `internal/renewal`: v1 SAN order for the legacy profile, scope filtering with reasons, due reasons (expiry, SAN change, issuer change, key type, force), key rotation, generation directories, output reconciliation (content-compare incl. PFX), reload argv, clock guard, dry-run, read-only decisions
 - [x] `internal/cli` + `cmd/local-https`: help, version, install (standard), add-cert, remove-cert, renew, check (v1 exit 10), status (`--json`), list, print-ca, export-ca, fingerprint, print-pfx-pass; v1 installs are detected and left untouched until Phase 2 migration
-- [ ] CI green on Linux, macOS and Windows, including race and OpenSSL relying-party tests
+- [x] CI green on Linux, macOS and Windows, including race and OpenSSL relying-party tests
 
 Not in Phase 1 (by plan): service integrations, migration, scheduler, deploy transactions with health checks and rollback, doctor, backup/restore, root backup, offline root, ledger. These commands print "not available in this development build yet".
 
@@ -58,16 +58,25 @@ Phase 1 gate: CI green on Linux, macOS and Windows (run 46519158964) including r
 - [x] Output reconciliation compares PEM content, so OpenSSL-encoded v1 files are not rewritten (no needless restarts)
 - [x] `internal/deploy`: TLS health check against the local root and expected name; wait-for-new-certificate
 - [x] `internal/platform`: service control (systemctl / SysV service) with unit-name validation
-- [ ] Transactional deployment in the engine (snapshot, install, reload, health, commit or ledger-checked rollback, backoff)
-- [ ] Pi-hole FTL adapter (official `pihole-FTL --config`, restart, TLS ports from `webserver.port`)
-- [ ] Legacy Lighttpd adapter (v1 block, `lighttpd -tt`, restore on failure)
-- [ ] Technitium adapter (API over loopback, PFX, non-root user, directory drop-in, auto-reload with restart fallback)
-- [ ] CLI wiring: automatic adoption on first privileged run, `--configure`, `--uninstall`, `--rotate-pfx-pass`, `state.env` compatibility writes
-- [ ] Scheduler (systemd timer with time-sync ordering, cron fallback) for new installs; v1 schedule kept for migrated installs
-- [ ] `--doctor`, `--backup`/`--restore`, `--backup-root`, `--offline-root`/`--online-root`/`--renew-intermediate`, `--recover`/`--revoke`
-- [ ] Ledger head/count cross-check in state and backups (detects truncation of the newest entries)
-- [ ] CI integration workflow: real v1.1.2 install, then v1 `--update` path, Pi-hole v6 container, Technitium container, Lighttpd fixture, failure injection
-- [ ] Browser name-constraint matrix (Playwright Chromium/Firefox/WebKit; Chrome/Edge on Windows; Chrome/Safari on macOS) and manual device checklist
+- [x] Transactional deployment in the engine (journal, snapshot, install, reload, TLS health check, commit or ledger-checked rollback, backoff, crash recovery at five points)
+- [x] Pi-hole FTL adapter (official `pihole-FTL --config`, restart only on change, TLS ports from `webserver.port`, measured DNS gap, restart window)
+- [x] Legacy Lighttpd adapter (v1 block, `lighttpd -tt`, restore on failure); unit-tested only, real Lighttpd fixture still to do
+- [x] Technitium adapter (API over loopback with CA pinning, PFX, non-root user, drop-in, auto-reload with restart fallback); real Technitium passes in CI
+- [x] CLI wiring: automatic adoption on first privileged run, `--configure`, `--uninstall`, `--rotate-pfx-pass`, `state.env` compatibility writes
+- [x] Scheduler (systemd timer with time-sync ordering, cron fallback) for new installs; v1 schedule kept for migrated installs
+- [x] `--doctor` (with `--report`, `--json`), `--backup`/`--restore`, `--backup-root`, `--offline-root`/`--online-root`/`--renew-intermediate`, `--recover`/`--revoke`
+- [x] Ledger head/count cross-check in state and an anchor file (detects truncation); restore merges ledgers and fails closed
+- [x] Strict and compatibility modes (ADR 0012): separate narrow non-critical intermediate, explicit opt-in, detection of FTL with mbed TLS, `--strict-mode` with rollback, status/doctor, backup/restore/recovery of both lines
+- [x] CI integration workflow: real v1.1.2 install and migration with crash recovery, real Pi-hole 6, real Technitium, root/ACL tests, FTL criticality (stable and development)
+- [ ] v1 `--update` path end to end (needs the Phase 3 installer)
+- [ ] Real Lighttpd (Pi-hole 5) fixture
+- [x] Browser name-constraint matrix (Playwright Chromium/Firefox/WebKit on Linux; Chrome/Edge on Windows; Chrome/WebKit on macOS), both criticality variants
+- [ ] Manual device checklist (iOS, Android) prepared for the maintainer
+
+Phase 2 gate (revised with ADR 0012): green CI and integration runs covering the
+v1 migration, both security modes on a real Pi-hole (including the strict-mode
+rollback), Technitium, the ledger/restore tests and the browser matrix for
+both criticality variants.
 
 ## Decisions log (beyond the ADRs)
 
@@ -78,6 +87,12 @@ Phase 1 gate: CI green on Linux, macOS and Windows (run 46519158964) including r
 | 2026-11-30 | v1 `state.env`: the first line for a key wins even if invalid | Matches v1's `grep … \| head -n1`; a later line can never override an earlier one |
 | 2026-11-30 | New installs without Pi-hole default to `<hostname>.home.arpa` | RFC 8375 special-use name; with Pi-hole present the default stays `pi.hole` (v1 behaviour) |
 | 2026-11-30 | Output files may live in group-writable (never world-writable) service directories | Writes remain symlink-safe (O_EXCL temp, descriptor-based chmod/chown, rename does not follow the destination) |
+| 2026-12-01 | Migrated (legacy) installs reissue only when a needed name or address is missing | v1's address list differs slightly (temporary IPv6); exact comparison would reissue and restart Pi-hole right after migration |
+| 2026-12-01 | Non-interactive Technitium setup without credentials is skipped with a message (v1 failed) | The rest of the installation still completes; `--configure` finishes it later |
+| 2026-12-01 | Strict mode by default; compatibility mode only as an isolated, explicit opt-in (ADR 0012) | Maintainer decision after FTL (mbed TLS) was shown to refuse critical name constraints |
+| 2026-12-01 | Full backups include the root key when it is online (`--exclude-root` to leave it out) | A backup that cannot rebuild the CA forces every device to re-trust a new root after a host loss; the file is encrypted and treated like the key |
+| 2026-12-01 | `--recover --intermediate` and `--recover --root` reissue every certificate | Certificates signed by a replaced CA must not stay deployed |
+| 2026-12-01 | Encrypted backups may be written into an administrator's own directory and are handed to `SUDO_UID` | They must be copied off the host without root; `CreateNewFile` never follows or replaces an existing path |
 
 ## Test evidence log
 
@@ -90,6 +105,12 @@ Format: date, where (local Windows / CI run URL), what ran, result.
 - 2026-11-30, CI run 46518834808 (https://github.com/luizbizzio/lh2/actions/runs/46518834808): Linux and macOS failed in `TestUnsafeDirectoriesRefused`. A test bug: `os.Chmod(…, 0o1777)` does not set the sticky bit in Go. Fixed by using `os.ModeSticky`; the product check was correct.
 - 2026-11-30, CI run 46519158964 (https://github.com/luizbizzio/lh2/actions/runs/46519158964): **all green**. gofmt, `go mod tidy`, vet, staticcheck, govulncheck, the no-openssl check; unit tests on ubuntu-latest, macos-latest and windows-latest; race tests on Linux and macOS; OpenSSL 3.5.5 relying-party tests on Linux; 10 cross-compile targets (linux amd64/arm64/armv7/armv6, windows amd64/arm64, darwin amd64/arm64, freebsd amd64/arm64).
 - 2026-11-30, CI run 46520896601 (https://github.com/luizbizzio/lh2/actions/runs/46520896601): all green. Relying parties with a control leaf: Windows chain engine and Linux .NET 10.0.15 report `HasNotPermittedNameConstraint`; macOS 26.7.2 Security framework and NSS libpkix reject out-of-scope leaves with generic errors while accepting the control; .NET `X509CertificateLoader` reads our PFX (2 certificates, 1 key) on Windows and Linux. Details: `docs/compatibility/name-constraints.md`.
+
+- 2026-12-01, integration run 46553685000: first real-browser results (Chromium, Firefox, WebKit on Linux; Chrome and WebKit on macOS) enforce name constraints; real Technitium renewal without a restart; root-ownership and elevated Windows ACL tests pass.
+- 2026-12-01, integration runs 46554372150 and 46555570122: test fixes (v1 `install.sh` cannot open `/dev/tty` without a terminal, see the audit; reading v1's 0750 directory as root). Pi-hole FTL logged "Error initializing SSL context" with our chain.
+- 2026-12-01, integration run 46557039630: `pihole-nc.sh` on real FTL v6.9 refused critical name constraints and served non-critical ones (chain verified). Browsers: 80 of 80 cases identical for both variants. Real v1.1.2 to 2.0 migration with crash recovery passes.
+- 2026-12-01, CI run 46559246091: Go, OpenSSL 3.5.5, NSS, .NET (Windows, Linux) and macOS Security enforce non-critical constraints exactly like critical ones.
+- 2026-12-01, local Windows 11: `go test ./...` (20 packages with tests) pass, including backup/restore with compromised material, interrupted restore rollback, offline root lifecycle, recovery, doctor, and both security modes end to end.
 
 ## How to resume
 

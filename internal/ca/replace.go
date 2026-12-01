@@ -51,7 +51,9 @@ func (s Store) Intermediates() ([]CAKeyMaterial, error) {
 	var out []CAKeyMaterial
 	for _, e := range entries {
 		name := e.Name()
-		if !strings.HasPrefix(name, "intermediate-") || filepath.Ext(name) != ".crt" {
+		_, strict := lineSerial(Strict, name)
+		_, compat := lineSerial(Compatibility, name)
+		if !(strict || compat) || filepath.Ext(name) != ".crt" {
 			continue
 		}
 		b, err := keystore.ReadFileSafe(filepath.Join(s.Paths.CADir, name), keystore.MaxSecretFile)

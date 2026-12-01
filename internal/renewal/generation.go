@@ -85,7 +85,8 @@ func (e *Engine) issue(c *config.Certificate, d Desired, cur *state.CertState) (
 			return nil, err
 		}
 	}
-	leaf, err := e.Issuer.IssueLeaf(key.Public(), pki.LeafRequest{
+	is := e.issuerFor(c)
+	leaf, err := is.IssueLeaf(key.Public(), pki.LeafRequest{
 		CommonName: d.CommonName, DNSNames: d.DNS, IPAddresses: d.IPs,
 		Now: e.Now, Validity: e.Cfg.Policy.LeafValidity.Std(),
 	})
@@ -102,7 +103,7 @@ func (e *Engine) issue(c *config.Certificate, d Desired, cur *state.CertState) (
 	if err := (keystore.FileKey{Path: filepath.Join(dir, "key.pem"), Spec: e.PrivateSpec}).Store(key); err != nil {
 		return nil, err
 	}
-	if err := keystore.WriteFileAtomic(filepath.Join(dir, "chain.pem"), formats.EncodeCertificatesPEM(e.Issuer.Served...), e.PublicSpec); err != nil {
+	if err := keystore.WriteFileAtomic(filepath.Join(dir, "chain.pem"), formats.EncodeCertificatesPEM(is.Served...), e.PublicSpec); err != nil {
 		return nil, err
 	}
 	// cert.pem last: a generation without it is incomplete and ignored.
@@ -114,7 +115,7 @@ func (e *Engine) issue(c *config.Certificate, d Desired, cur *state.CertState) (
 		return nil, err
 	}
 	cs := &state.CertState{
-		Serial: serial, IssuerSerial: pki.SerialHex(e.Issuer.Cert.SerialNumber),
+		Serial: serial, IssuerSerial: pki.SerialHex(is.Cert.SerialNumber),
 		NotBefore: leaf.NotBefore, NotAfter: leaf.NotAfter,
 		DNSNames: leaf.DNSNames, CertSHA256: pki.FingerprintHex(leaf), KeySPKISHA256: spki,
 		IssuedAt: e.Now.UTC(),

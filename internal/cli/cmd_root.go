@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/backup"
+	"github.com/luizbizzio/local-https/internal/ca"
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/pki"
@@ -154,6 +155,23 @@ func (a *App) cmdOfflineRoot(o *opts) int {
 			reissued = true
 			a.ui.OK("Intermediate CA renewed first; it now expires on %s.", n.NotAfter.UTC().Format("2006-01-02"))
 			inter = n
+		}
+		// The compatibility-mode intermediate (ADR 0012) must also exist and
+		// last before the root key leaves the host.
+		if len(cfg.CompatibilityIDs()) > 0 {
+			cur, err := store.CurrentLine(ca.Compatibility)
+			if err != nil || a.Now().Add(offlineMinIntermediate).After(cur.NotAfter) {
+				key, err := store.RootKey(cfg.Profile).Signer()
+				if err != nil {
+					a.ui.Error("%v", err)
+					return ExitError
+				}
+				if _, err := a.renewCompatibilityLine(cfg, key, a.Now()); err != nil {
+					a.ui.Error("%v", err)
+					return ExitError
+				}
+				reissued = true
+			}
 		}
 
 		var rec *state.BackupRecord
@@ -292,6 +310,10 @@ func (a *App) cmdRenewIntermediate(o *opts) int {
 			return ExitError
 		}
 		_ = store.PruneIntermediates()
+		if _, err := a.renewCompatibilityLine(cfg, key, a.Now()); err != nil {
+			a.ui.Error("%v", err)
+			return ExitError
+		}
 		if st, err := state.LoadOrNew(a.Paths.StateFile, a.Now()); err == nil {
 			st.AddEvent(a.Now(), "intermediate-renewed", "", "renewed by command")
 			_ = st.Save(a.Paths.StateFile, a.PublicSpec)

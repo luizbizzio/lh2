@@ -80,8 +80,14 @@ jobs:
           sudo tail -n 40 /var/log/pihole/webserver.log || true
 
   pihole-nc:
-    name: Pi-hole FTL and name-constraint criticality
+    name: Pi-hole FTL (${{ matrix.ftl }}) and name-constraint criticality
     runs-on: ubuntu-24.04
+    # The development branch is tracked, not required (ADR 0012).
+    continue-on-error: ${{ matrix.ftl != 'stable' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        ftl: [stable, development]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,11 +96,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
       - run: go build -trimpath -o nctest ./tools/nctest
-      - run: RESULTS_OUT="$PWD" bash tests/integration/pihole-nc.sh "$PWD/nctest"
+      - run: FTL_BRANCH="${{ matrix.ftl }}" RESULTS_OUT="$PWD" bash tests/integration/pihole-nc.sh "$PWD/nctest"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: pihole-nc-results
+          name: pihole-nc-results-${{ matrix.ftl }}
           path: pihole-nc-results.jsonl
           if-no-files-found: ignore
 

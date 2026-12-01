@@ -16,6 +16,7 @@ parties enforce it. Replacing a trusted root silently is forbidden.
 - Intermediate CA:
   - ECDSA P-256, 1 year, `pathlen:0`, KU `keyCertSign|cRLSign`, EKU `serverAuth`;
   - **critical NameConstraints** listing the approved DNS names/suffixes and trusted IP prefixes (ADR 0010);
+  - a second, opt-in **compatibility** intermediate with non-critical, narrowly scoped constraints exists only for services that cannot parse critical ones (ADR 0012);
   - reissued automatically at 60 days remaining while the root key is online.
 - Leaf:
   - ECDSA P-256 by default; RSA 2048/3072 per target when required;

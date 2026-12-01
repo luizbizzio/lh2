@@ -17,9 +17,20 @@ NCTEST=${1:?path to the nctest binary}
 OUT=${RESULTS_OUT:-/tmp}/pihole-nc-results.jsonl
 WORK=$(mktemp -d)
 
+FTL_BRANCH=${FTL_BRANCH:-stable}
+
 step "Install Pi-hole"
 install_pihole
+if [ "$FTL_BRANCH" != stable ]; then
+  # Pi-hole FTL's development branch moved from mbed TLS to OpenSSL 3
+  # (pi-hole/FTL#2941). pihole checkout asks for confirmation.
+  step "Switch FTL to the $FTL_BRANCH branch"
+  printf 'y\n' | sudo pihole checkout ftl "$FTL_BRANCH"
+  sudo systemctl restart pihole-FTL
+  wait_for served_fp 127.0.0.1:443 pi.hole || { pihole_diagnostics; fail "FTL $FTL_BRANCH does not serve HTTPS by itself"; }
+fi
 ftl_version=$(pihole-FTL --version)
+sudo pihole-FTL -vv | head -40 || true
 
 step "Generate the test chains"
 "$NCTEST" -out "$WORK" > "$WORK/server.log" 2>&1 &
@@ -44,7 +55,7 @@ for v in critical noncritical; do
   chain_ok=false
   if [ "$served" = "$want" ] && verify_served 127.0.0.1:443 pi.hole "$WORK/root.pem" >/dev/null; then chain_ok=true; fi
   result=$([ "$served" = "$want" ] && echo served || echo not-served)
-  echo "{\"ftl\":\"$ftl_version\",\"variant\":\"$v\",\"result\":\"$result\",\"chain_verified\":$chain_ok,\"ssl_init_errors\":$sslerr}" | tee -a "$OUT"
+  echo "{\"branch\":\"$FTL_BRANCH\",\"ftl\":\"$ftl_version\",\"variant\":\"$v\",\"result\":\"$result\",\"chain_verified\":$chain_ok,\"ssl_init_errors\":$sslerr}" | tee -a "$OUT"
   sudo tail -n +"$((mark + 1))" /var/log/pihole/webserver.log || true
   if [ "$v" = noncritical ] && [ "$chain_ok" != true ]; then status=1; fi
 done

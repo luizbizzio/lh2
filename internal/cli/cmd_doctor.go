@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -210,6 +211,7 @@ func (d *doctor) run(ctx context.Context) {
 		return
 	}
 	d.checkCA(cfg, store, root, st, led, priv, now)
+	d.checkModes(ctx, cfg, store, root, led, now)
 
 	var issuer *pki.Issuer
 	if is, err := store.PublicIssuer(cfg); err == nil {
@@ -553,5 +555,73 @@ func (d *doctor) checkNetwork(ctx context.Context, cfg *config.Config) {
 	if len(outside) > 0 {
 		d.add("Trusted networks", sevInfo, "addresses outside the trusted prefixes are not in certificates: "+strings.Join(outside, ", "),
 			"to include them, add their prefix to network.trusted_prefixes in "+d.a.Paths.ConfigFile+" and run local-https --renew-intermediate")
+	}
+}
+
+// checkModes reports the security mode (ADR 0012): the strict intermediate
+// must carry critical constraints; the compatibility intermediate, when
+// used, must be non-critical and exactly as narrow as its certificates.
+func (d *doctor) checkModes(ctx context.Context, cfg *config.Config, store ca.Store, root *x509.Certificate, led *ledger.Ledger, now time.Time) {
+	if cfg.Profile != config.ProfileStandard {
+		d.add("Security mode", sevInfo, "legacy-direct (migrated v1): the root signs certificates and there are no name constraints", "")
+		return
+	}
+	ids := cfg.CompatibilityIDs()
+	if inter, err := store.CurrentIntermediate(); err == nil && !inter.PermittedDNSDomainsCritical {
+		d.add("Security mode", sevFail, "the strict intermediate CA's name constraints are not critical", "local-https --renew-intermediate")
+	}
+	if len(ids) == 0 {
+		d.add("Security mode", sevOK, "strict (critical name constraints) for every certificate", "")
+	} else {
+		d.add("Security mode", sevInfo, "strict, with compatibility mode (non-critical name constraints) for: "+strings.Join(ids, ", "), "")
+	}
+	compat, err := store.CurrentLine(ca.Compatibility)
+	switch {
+	case err != nil && len(ids) > 0:
+		d.add("Compatibility intermediate CA", sevFail, "compatibility mode is enabled but its intermediate CA is missing", "local-https --renew (root key online) or local-https --renew-intermediate --root-backup FILE")
+		return
+	case err != nil:
+		return
+	case len(ids) == 0:
+		d.add("Compatibility intermediate CA", sevWarn, "exists but no certificate uses it", "local-https --renew deletes it once nothing is issued by it")
+		return
+	}
+	left := compat.NotAfter.Sub(now)
+	msg := fmt.Sprintf("expires %s (%d days)", compat.NotAfter.UTC().Format("2006-01-02"), int(left.Hours()/24))
+	switch {
+	case compat.CheckSignatureFrom(root) != nil:
+		d.add("Compatibility intermediate CA", sevFail, "not signed by this Root CA", "local-https --renew-intermediate")
+	case compat.PermittedDNSDomainsCritical:
+		d.add("Compatibility intermediate CA", sevWarn, "its name constraints are critical, so it gives no compatibility", "local-https --renew-intermediate")
+	case left <= 0:
+		d.add("Compatibility intermediate CA", sevFail, msg+" (EXPIRED)", "local-https --renew-intermediate --root-backup FILE")
+	case left < ca.IntermediateRenewBefore:
+		d.add("Compatibility intermediate CA", sevWarn, msg, "local-https --renew (root key online) or local-https --renew-intermediate --root-backup FILE")
+	default:
+		d.add("Compatibility intermediate CA", sevOK, msg+"; covers "+describeScope(scopeOf(compat)), "")
+	}
+	if led != nil {
+		if err := backup.CheckCert(led, compat); err != nil {
+			d.add("Compatibility intermediate CA", sevFail, "recorded as compromised: "+err.Error(), "local-https --recover --intermediate")
+		}
+	}
+	if strict, err := store.PublicIssuer(cfg); err == nil {
+		host := d.a.discoverHost(ctx, cfg.Identity.Tailscale)
+		if want, err := renewal.CompatibilityScope(cfg, host, strict.Scope); err == nil {
+			if have := scopeOf(compat); have == nil || !have.Covers(want) || !want.Covers(*have) {
+				d.add("Compatibility intermediate CA", sevWarn, "its scope differs from the names and addresses of its certificates", "local-https --renew (root key online) or local-https --renew-intermediate --root-backup FILE")
+			}
+		}
+	}
+	for _, id := range ids {
+		c := cfg.Find(id)
+		if c == nil || !slices.Contains(serviceKinds(c), config.KindPiholeFTL) {
+			continue
+		}
+		if info, err := pihole.Detect(ctx, d.a.Runner, nil); err == nil && info.Present {
+			if lib, why := pihole.TLSLibrary(ctx, d.a.Runner, info.FTLVersion); lib == pihole.TLSOpenSSL {
+				d.add("Compatibility intermediate CA", sevInfo, "Pi-hole FTL no longer needs compatibility mode ("+why+")", "local-https --configure --strict-mode")
+			}
+		}
 	}
 }

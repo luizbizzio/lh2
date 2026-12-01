@@ -199,7 +199,13 @@ func PlanRestore(a *Archive, hostLedger *ledger.Ledger, hostRoot *x509.Certifica
 
 	skip := map[string]bool{}
 	if cfg.Profile == config.ProfileStandard {
-		if err := planIntermediates(a, plan, skip); err != nil {
+		if err := planIntermediates(a, plan, skip, "", true); err != nil {
+			return nil, err
+		}
+		// The compatibility-mode line (ADR 0012) exists only when a
+		// certificate opted in.
+		_, hasCompat := a.Files["ca/compat-intermediate.json"]
+		if err := planIntermediates(a, plan, skip, "compat-", hasCompat); err != nil {
 			return nil, err
 		}
 	}
@@ -236,21 +242,30 @@ func PlanRestore(a *Archive, hostLedger *ledger.Ledger, hostRoot *x509.Certifica
 	return plan, nil
 }
 
-func planIntermediates(a *Archive, plan *RestorePlan, skip map[string]bool) error {
+// planIntermediates checks one intermediate line ("" strict, "compat-"
+// compatibility). required means the line's pointer must exist.
+func planIntermediates(a *Archive, plan *RestorePlan, skip map[string]bool, line string, required bool) error {
 	var ptr struct {
 		Serial string `json:"serial"`
 	}
-	pb, ok := a.Files["ca/intermediate.json"]
+	name := "intermediate CA"
+	if line != "" {
+		name = "compatibility-mode intermediate CA"
+	}
+	pb, ok := a.Files["ca/"+line+"intermediate.json"]
+	if !ok && !required {
+		return nil
+	}
 	if !ok || json.Unmarshal(pb, &ptr) != nil || ptr.Serial == "" {
-		return errors.New("backup is damaged: the intermediate CA pointer is missing")
+		return fmt.Errorf("backup is damaged: the %s pointer is missing", name)
 	}
 	seen := false
 	for slot := range a.Files {
-		if !reInter.MatchString(slot) || !strings.HasSuffix(slot, ".crt") {
+		if !reInter.MatchString(slot) || !strings.HasSuffix(slot, ".crt") || !strings.HasPrefix(slot, "ca/"+line+"intermediate-") {
 			continue
 		}
-		serial := strings.TrimSuffix(strings.TrimPrefix(slot, "ca/intermediate-"), ".crt")
-		keySlot := "ca/intermediate-" + serial + ".key"
+		serial := strings.TrimSuffix(strings.TrimPrefix(slot, "ca/"+line+"intermediate-"), ".crt")
+		keySlot := "ca/" + line + "intermediate-" + serial + ".key"
 		current := serial == ptr.Serial
 		seen = seen || current
 		reason := ""
@@ -280,13 +295,13 @@ func planIntermediates(a *Archive, plan *RestorePlan, skip map[string]bool) erro
 			continue
 		}
 		if current {
-			return fmt.Errorf("the current intermediate CA in this backup cannot be restored: %s", reason)
+			return fmt.Errorf("the current %s in this backup cannot be restored: %s", name, reason)
 		}
 		skip[slot], skip[keySlot] = true, true
-		plan.Skipped = append(plan.Skipped, fmt.Sprintf("older intermediate CA %s: %s", serial, reason))
+		plan.Skipped = append(plan.Skipped, fmt.Sprintf("older %s %s: %s", name, serial, reason))
 	}
 	if !seen {
-		return errors.New("backup is damaged: the current intermediate CA is missing")
+		return fmt.Errorf("backup is damaged: the current %s is missing", name)
 	}
 	return nil
 }
