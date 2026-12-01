@@ -50,5 +50,6 @@ fi
 cp install.sh install.ps1 "$OUT/"
 go run ./tools/releasesign manifest -version "$VERSION" -dir "$OUT" -date "$DATE" >/dev/null
 go version -m "$OUT"/local-https-* > "$OUT/buildinfo.txt"
-(cd "$OUT" && sha256sum local-https-* install.sh install.ps1 manifest.json > SHA256SUMS)
+# Same format on every host (sha256sum on Windows marks binary mode with *).
+(cd "$OUT" && sha256sum local-https-* install.sh install.ps1 manifest.json | sed 's/ [*]/  /' > SHA256SUMS)
 cat "$OUT/SHA256SUMS"

@@ -20,4 +20,4 @@ for p in linux/amd64 linux/arm64 linux/armv7 linux/armv6 darwin/amd64 darwin/arm
   case "$arch" in armv6) goarch=arm; goarm=6 ;; armv7) goarch=arm; goarm=7 ;; esac
   GOOS=$os GOARCH=$goarch GOARM=$goarm go build -trimpath -ldflags "-s -w" -o "$OUT/lh-verify-$os-$arch" ./cmd/lh-verify
 done
-(cd "$OUT" && sha256sum lh-verify-* > SHA256SUMS && cat SHA256SUMS)
+(cd "$OUT" && sha256sum lh-verify-* | sed 's/ [*]/  /' > SHA256SUMS && cat SHA256SUMS)
