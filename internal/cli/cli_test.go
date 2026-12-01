@@ -34,6 +34,7 @@ func (n *noTools) LookPath(name string) (string, error) {
 	}
 	return "", execx.ErrNotFound
 }
+
 // Run succeeds for every command and counts the test reload command (other
 // commands, such as the Windows scheduler's schtasks, are not reloads).
 func (n *noTools) Run(_ context.Context, name string, _ ...string) (execx.Result, error) {
