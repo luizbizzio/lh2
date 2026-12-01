@@ -17,8 +17,8 @@ import (
 	"math/big"
 	"net"
 	"net/netip"
-	"strings"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
