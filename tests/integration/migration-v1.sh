@@ -35,7 +35,8 @@ sudo env LOCAL_HTTPS_BOOTSTRAP=1 LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_AUTO_P
 systemctl is-enabled --quiet local-https-renew.timer || fail "v1 timer missing"
 ROOT_FP=$(file_fp "$DIR/rootCA.crt")
 sudo sha256sum "$DIR"/rootCA.crt "$DIR"/rootCA.key "$DIR"/server.crt "$DIR"/server.key "$DIR"/server.pem "$DIR"/server.pfx "$DIR"/.pfx-pass > /tmp/v1-files.sha
-sudo stat -c '%n %a %U:%G' "$DIR" "$DIR"/* "$DIR"/.pfx-pass > /tmp/v1-modes.txt
+# The glob must expand as root: the directory is 0750 root:certs.
+sudo sh -c "stat -c '%n %a %U:%G' '$DIR' '$DIR'/* '$DIR'/.pfx-pass" > /tmp/v1-modes.txt
 cat /tmp/v1-modes.txt
 FTL_FP=$(served_fp 127.0.0.1:443 pi.hole) || { pihole_diagnostics; fail "FTL does not serve v1's certificate"; }
 FTL_PID=$(mainpid pihole-FTL)

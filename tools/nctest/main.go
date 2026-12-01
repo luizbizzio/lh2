@@ -15,6 +15,11 @@
 //	8444 ip4   out-of-scope IPv4 address (127.0.0.2)
 //	8445 ip6   out-of-scope IPv6 address (::1)
 //
+// Ports 8451-8455 serve the same cases under a second intermediate whose
+// name constraints are marked non-critical. It also writes ftl-critical.pem
+// and ftl-noncritical.pem (leaf, intermediate, key) for the Pi-hole FTL
+// compatibility test.
+//
 // ctrl and the out-of-scope leaves are built identically, so a browser that
 // accepts ctrl and rejects the others is enforcing the name constraints.
 package main
@@ -51,9 +56,30 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(*out, "root.pem"), formats.EncodeCertificatesPEM(root), 0o644); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(*out, "root.cer"), root.Raw, 0o644); err != nil {
+		log.Fatal(err)
+	}
+	for _, v := range []struct {
+		name        string
+		nonCritical bool
+		base        int
+	}{{"critical", false, 8440}, {"noncritical", true, 8450}} {
+		serveVariant(*out, root, rk, now, v.name, v.nonCritical, v.base)
+	}
+	if err := os.WriteFile(filepath.Join(*out, "ready"), []byte("ok"), 0o644); err != nil {
+		log.Fatal(err)
+	}
+	select {}
+}
+
+func serveVariant(out string, root *x509.Certificate, rk crypto.Signer, now time.Time, variant string, nonCritical bool, base int) {
 	ik, _ := pki.GenerateKey(pki.KeyECDSAP256)
 	scope := pki.Scope{DNS: []string{"pi.hole"}, IP: []netip.Prefix{netip.MustParsePrefix("192.168.250.0/24"), netip.MustParsePrefix("fd00:250::/64")}}
-	inter, err := pki.CreateIntermediate(root, rk, ik.Public(), pki.IntermediateParams{CommonName: "Local HTTPS NC test intermediate", Now: now, Validity: 7 * 24 * time.Hour, Scope: scope})
+	inter, err := pki.CreateIntermediate(root, rk, ik.Public(), pki.IntermediateParams{CommonName: "Local HTTPS NC test intermediate (" + variant + ")",
+		Now: now, Validity: 7 * 24 * time.Hour, Scope: scope, NonCriticalConstraints: nonCritical})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -61,17 +87,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(*out, "root.pem"), formats.EncodeCertificatesPEM(root), 0o644); err != nil {
-		log.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(*out, "root.cer"), root.Raw, 0o644); err != nil {
-		log.Fatal(err)
-	}
-
 	leafKey, _ := pki.GenerateKey(pki.KeyECDSAP256)
 	good, err := is.IssueLeaf(leafKey.Public(), pki.LeafRequest{DNSNames: []string{"pi.hole"},
 		IPAddresses: []netip.Addr{netip.MustParseAddr("192.168.250.1"), netip.MustParseAddr("fd00:250::1")}, Now: now, Validity: 24 * time.Hour})
 	if err != nil {
+		log.Fatal(err)
+	}
+	bundle, err := formats.BundlePEM(good, []*x509.Certificate{inter}, leafKey)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "ftl-"+variant+".pem"), bundle, 0o644); err != nil {
 		log.Fatal(err)
 	}
 	bypass := func(dns []string, ips []net.IP) *x509.Certificate {
@@ -95,31 +121,29 @@ func main() {
 		return c
 	}
 	cases := []struct {
-		name, addr string
+		name, host string
+		port       int
 		cert       *x509.Certificate
 	}{
-		{"good", "0.0.0.0:8441", good},
-		{"ctrl", "0.0.0.0:8442", bypass([]string{"pi.hole"}, []net.IP{net.ParseIP("192.168.250.1")})},
-		{"dns", "0.0.0.0:8443", bypass([]string{"bank.example.com"}, nil)},
-		{"ip4", "127.0.0.2:8444", bypass(nil, []net.IP{net.ParseIP("127.0.0.2")})},
-		{"ip6", "[::1]:8445", bypass(nil, []net.IP{net.ParseIP("::1")})},
+		{"good", "0.0.0.0", base + 1, good},
+		{"ctrl", "0.0.0.0", base + 2, bypass([]string{"pi.hole"}, []net.IP{net.ParseIP("192.168.250.1")})},
+		{"dns", "0.0.0.0", base + 3, bypass([]string{"bank.example.com"}, nil)},
+		{"ip4", "127.0.0.2", base + 4, bypass(nil, []net.IP{net.ParseIP("127.0.0.2")})},
+		{"ip6", "::1", base + 5, bypass(nil, []net.IP{net.ParseIP("::1")})},
 	}
 	for _, c := range cases {
 		c := c
+		addr := net.JoinHostPort(c.host, fmt.Sprint(c.port))
 		tc := tls.Certificate{Certificate: [][]byte{c.cert.Raw, inter.Raw}, PrivateKey: crypto.Signer(leafKey)}
-		ln, err := tls.Listen("tcp", c.addr, &tls.Config{Certificates: []tls.Certificate{tc}})
+		ln, err := tls.Listen("tcp", addr, &tls.Config{Certificates: []tls.Certificate{tc}})
 		if err != nil {
-			log.Printf("%s: listen %s: %v (case skipped)", c.name, c.addr, err)
+			log.Printf("%s/%s: listen %s: %v (case skipped)", variant, c.name, addr, err)
 			continue
 		}
 		srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprintf(w, "ok-%s", c.name)
 		}), ReadHeaderTimeout: 10 * time.Second}
 		go func() { _ = srv.Serve(ln) }()
-		log.Printf("%s listening on %s", c.name, c.addr)
+		log.Printf("%s/%s listening on %s", variant, c.name, addr)
 	}
-	if err := os.WriteFile(filepath.Join(*out, "ready"), []byte("ok"), 0o644); err != nil {
-		log.Fatal(err)
-	}
-	select {}
 }

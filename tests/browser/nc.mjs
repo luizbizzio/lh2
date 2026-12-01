@@ -22,14 +22,20 @@ const engines = { chromium, firefox, webkit };
 const engine = engines[engineName];
 if (!engine) { console.error(`unknown browser ${engineName}`); process.exit(2); }
 
-const cases = [
-  { name: 'good', url: 'https://pi.hole:8441/', expect: 'accept' },
-  { name: 'good-ip4', url: 'https://192.168.250.1:8441/', expect: 'accept', localIP: true },
-  { name: 'ctrl', url: 'https://pi.hole:8442/', expect: 'accept' },
-  { name: 'dns', url: 'https://bank.example.com:8443/', expect: 'reject' },
-  { name: 'ip4', url: 'https://127.0.0.2:8444/', expect: 'reject' },
-  { name: 'ip6', url: 'https://[::1]:8445/', expect: 'reject' },
+// Each case runs against the critical (844x) and the non-critical (845x)
+// name-constraint variant served by tools/nctest.
+const baseCases = [
+  { name: 'good', host: 'pi.hole', port: 1, expect: 'accept' },
+  { name: 'good-ip4', host: '192.168.250.1', port: 1, expect: 'accept', localIP: true },
+  { name: 'ctrl', host: 'pi.hole', port: 2, expect: 'accept' },
+  { name: 'dns', host: 'bank.example.com', port: 3, expect: 'reject' },
+  { name: 'ip4', host: '127.0.0.2', port: 4, expect: 'reject' },
+  { name: 'ip6', host: '[::1]', port: 5, expect: 'reject' },
 ];
+const cases = [];
+for (const [variant, base] of [['critical', 8440], ['noncritical', 8450]]) {
+  for (const c of baseCases) cases.push({ ...c, variant, url: 'https://' + c.host + ':' + (base + c.port) + '/' });
+}
 
 const launchOpts = { headless: true };
 if (channel) launchOpts.channel = channel;
@@ -44,24 +50,30 @@ const version = browser ? browser.version() : (context.browser()?.version() ?? '
 let failed = false;
 for (const c of cases) {
   if (c.localIP && skipLocalIP) continue;
-  const page = await context.newPage();
   let outcome, detail = '';
-  try {
-    const resp = await page.goto(c.url, { timeout: 20000 });
-    const body = await page.textContent('body');
-    outcome = body && body.startsWith('ok-') ? 'accept' : 'reject';
-    detail = `HTTP ${resp?.status()} ${body}`;
-  } catch (e) {
-    detail = String(e.message).split('\n')[0];
-    // Only a certificate error counts as a rejection. Anything else
-    // (connection refused, DNS failure, timeout) means the test setup is
-    // broken and must not be mistaken for enforcement.
-    outcome = /CERT|SEC_ERROR|SSL_ERROR|MOZILLA_PKIX|certificate/i.test(detail) ? 'reject' : 'error';
+  // A navigation that fails without a certificate error (WebKit sometimes
+  // reports "Operation was cancelled") is retried; only certificate errors
+  // count as rejections.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const page = await context.newPage();
+    try {
+      const resp = await page.goto(c.url, { timeout: 20000 });
+      const body = await page.textContent('body');
+      outcome = body && body.startsWith('ok-') ? 'accept' : 'reject';
+      detail = 'HTTP ' + resp?.status() + ' ' + body;
+    } catch (e) {
+      detail = String(e.message).split('\n')[0];
+      // Anything other than a certificate error (connection refused, DNS
+      // failure, timeout) means the setup is broken and must not be
+      // mistaken for enforcement.
+      outcome = /CERT|SEC_ERROR|SSL_ERROR|MOZILLA_PKIX|certificate/i.test(detail) ? 'reject' : 'error';
+    }
+    await page.close();
+    if (outcome !== 'error') break;
   }
-  await page.close();
   const ok = outcome === c.expect;
   failed ||= !ok;
-  console.log(JSON.stringify({ browser: engineName, channel: channel ?? null, version, case: c.name, expect: c.expect, outcome, ok, detail }));
+  console.log(JSON.stringify({ browser: engineName, channel: channel ?? null, version, variant: c.variant, case: c.name, expect: c.expect, outcome, ok, detail }));
 }
 await context.close();
 if (browser) await browser.close();

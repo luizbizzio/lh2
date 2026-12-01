@@ -82,6 +82,11 @@ type IntermediateParams struct {
 	Now        time.Time
 	Validity   time.Duration
 	Scope      Scope
+	// NonCriticalConstraints marks the name constraints extension
+	// non-critical. Clients that implement name constraints enforce it
+	// either way; clients that do not (mbedTLS, used by Pi-hole FTL)
+	// reject a certificate with an unknown critical extension.
+	NonCriticalConstraints bool
 }
 
 // CreateIntermediate issues a name-constrained intermediate CA for pub,
@@ -131,7 +136,7 @@ func CreateIntermediate(root *x509.Certificate, rootSigner crypto.Signer, pub cr
 		MaxPathLen:                  0,
 		MaxPathLenZero:              true,
 		SubjectKeyId:                ski,
-		PermittedDNSDomainsCritical: true,
+		PermittedDNSDomainsCritical: !p.NonCriticalConstraints,
 		PermittedDNSDomains:         permDNS,
 		PermittedIPRanges:           permIP,
 		ExcludedIPRanges:            exclIP,
