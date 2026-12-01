@@ -22,9 +22,10 @@ OpenSSL, NSS, .NET (Windows and Linux) and the macOS Security framework
 extension critical; the CA/Browser Forum Baseline Requirements allow
 non-critical for compatibility.
 
-Pi-hole FTL's `development` branch replaced mbedTLS with OpenSSL 3
+Pi-hole FTL's `development` branch replaced mbedTLS with OpenSSL
 ([pi-hole/FTL#2941](https://github.com/pi-hole/FTL/pull/2941), merged
-2026-07-26), so a future FTL release may handle strict chains.
+2026-07-26). CI tests it: build vDev-33ad755 (OpenSSL 4.0.0) serves strict
+chains, so a future FTL release should not need compatibility mode.
 
 ## Decision
 Security comes first: the extension is never weakened globally because one

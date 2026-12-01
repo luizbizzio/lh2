@@ -76,8 +76,8 @@ Notes:
 
 | Service | TLS library | Critical constraints | Non-critical constraints | Evidence |
 |---|---|---|---|---|
-| Pi-hole FTL v6.9 (stable) | mbed TLS | **refused**: "Error initializing SSL context", HTTPS stops | served, chain verifies | `tests/integration/pihole-nc.sh`, integration run 46558286268 |
-| Pi-hole FTL `development` branch | OpenSSL 3 (pi-hole/FTL#2941) | tracked in CI | tracked in CI | same job, `ftl: development` (not required) |
+| Pi-hole FTL v6.9 (stable) | mbed TLS 4.0.0 | **refused**: "Error initializing SSL context", HTTPS stops | served, chain verifies | `tests/integration/pihole-nc.sh`, integration runs 46558286268, 46667785755 |
+| Pi-hole FTL `development` branch (vDev-33ad755) | OpenSSL 4.0.0 (pi-hole/FTL#2941) | served, chain verifies | served, chain verifies | same job, `ftl: development` (tracked, not required), run 46667785755 |
 | Technitium DNS Server (release current at test time) | .NET (`SslStream`) | served | not needed | `tests/integration/technitium.sh`, every integration run |
 | Lighttpd with `mod_openssl` (Pi-hole 5) | OpenSSL | not yet tested in CI | — | Phase 2 Lighttpd fixture |
 

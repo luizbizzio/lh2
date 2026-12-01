@@ -90,10 +90,10 @@ serving its previous certificate, and the certificate stays in compatibility
 mode. Once nothing uses compatibility mode, its intermediate CA key is
 deleted.
 
-Pi-hole FTL's development branch has moved to OpenSSL 3
-([pi-hole/FTL#2941](https://github.com/pi-hole/FTL/pull/2941)). Once a
-release with it reaches you, `--doctor` suggests switching back. Local HTTPS
-CI tests that branch.
+Pi-hole FTL's development branch has moved to OpenSSL
+([pi-hole/FTL#2941](https://github.com/pi-hole/FTL/pull/2941)), and in our CI
+it serves strict chains. Once a release with it reaches you, `--doctor`
+suggests switching back, and new installations no longer ask.
 
 ## With an offline root
 

@@ -93,6 +93,7 @@ both criticality variants.
 | 2026-12-01 | Full backups include the root key when it is online (`--exclude-root` to leave it out) | A backup that cannot rebuild the CA forces every device to re-trust a new root after a host loss; the file is encrypted and treated like the key |
 | 2026-12-01 | `--recover --intermediate` and `--recover --root` reissue every certificate | Certificates signed by a replaced CA must not stay deployed |
 | 2026-12-01 | Encrypted backups may be written into an administrator's own directory and are handed to `SUDO_UID` | They must be copied off the host without root; `CreateNewFile` never follows or replaces an existing path |
+| 2026-12-01 | Pi-hole FTL: after a setting change, wait for FTL's own restart; restart the service only as a fallback | FTL restarts itself in place when `webserver.tls.*` changes; a `systemctl restart` right after it took about 60 s to stop FTL. Measured DNS gap: 1.5 s instead of about 60 s |
 
 ## Test evidence log
 
@@ -111,6 +112,8 @@ Format: date, where (local Windows / CI run URL), what ran, result.
 - 2026-12-01, integration run 46557039630: `pihole-nc.sh` on real FTL v6.9 refused critical name constraints and served non-critical ones (chain verified). Browsers: 80 of 80 cases identical for both variants. Real v1.1.2 to 2.0 migration with crash recovery passes.
 - 2026-12-01, CI run 46559246091: Go, OpenSSL 3.5.5, NSS, .NET (Windows, Linux) and macOS Security enforce non-critical constraints exactly like critical ones.
 - 2026-12-01, local Windows 11: `go test ./...` (20 packages with tests) pass, including backup/restore with compromised material, interrupted restore rollback, offline root lifecycle, recovery, doctor, and both security modes end to end.
+
+- 2026-12-01, integration run 46667785755 (all 11 jobs green) and CI run 46667785997: real Pi-hole 6.9 with both modes. Without approval, Pi-hole keeps its own certificate. With `--compatibility-mode`, FTL serves the non-critical compatibility chain while the strict intermediate stays critical. `--strict-mode` was refused by FTL and rolled back, and FTL kept serving the previous certificate. Measured DNS gaps: 1.5 s for the first deployment (FTL's own restart), 2.0 s and 1.9 s for service restarts. FTL development vDev-33ad755 (OpenSSL 4.0.0) serves strict chains.
 
 ## How to resume
 
