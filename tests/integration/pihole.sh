@@ -100,7 +100,8 @@ grep -q "nas.home.arpa resolves to 192.168.77.10 through Pi-hole" /tmp/dns.txt |
 [ "$(dig +short @127.0.0.1 nas.home.arpa A)" = "192.168.77.10" ] || fail "dig does not see the record"
 [ "$(dig +short @127.0.0.1 other.home.arpa A)" = "10.9.8.7" ] || fail "an existing record was lost"
 [ "$(mainpid pihole-FTL)" = "$pid" ] || fail "FTL restarted for a DNS record"
-sudo local-https --dns-record --name nas.home.arpa --ip 192.168.77.10 --yes | grep -q "already has this record" || fail "the record must not be added twice"
+sudo local-https --dns-record --name nas.home.arpa --ip 192.168.77.10 --yes > /tmp/dns1.txt
+grep -q "already has this record" /tmp/dns1.txt || { cat /tmp/dns1.txt; fail "the record must not be added twice"; }
 if sudo local-https --dns-record --name nas.home.arpa --ip 192.168.77.11 --yes > /tmp/dns2.txt 2>&1; then
   cat /tmp/dns2.txt; fail "a different address for an existing name must be refused"
 fi
