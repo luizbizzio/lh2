@@ -46,8 +46,11 @@ jobs:
           GOOS=js GOARCH=wasm go vet ./cmd/connect-wasm ./internal/connect
       - name: staticcheck
         run: |
-          go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
-          GOOS=js GOARCH=wasm go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./cmd/connect-wasm ./internal/connect
+          # Installed for the host first: "go run" with GOOS=js would build
+          # staticcheck itself for WebAssembly.
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          "$(go env GOPATH)/bin/staticcheck" ./...
+          GOOS=js GOARCH=wasm "$(go env GOPATH)/bin/staticcheck" ./cmd/connect-wasm ./internal/connect
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: No OpenSSL in non-test code
