@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/integrations/adguard"
 	"github.com/luizbizzio/local-https/internal/integrations/pihole"
 	"github.com/luizbizzio/local-https/internal/integrations/technitium"
 	"github.com/luizbizzio/local-https/internal/keystore"
@@ -157,6 +158,12 @@ func (a *App) unhookServicesForPurge(ctx context.Context) []error {
 	}
 	if tech.Present {
 		a.ui.Warn("Technitium still points at the deleted PFX. In its web console, choose Settings > Web Service and enable the self-signed certificate (or set another certificate).")
+	}
+	// Changing AdGuard Home's settings needs its password, which is never
+	// stored; it keeps serving the loaded certificate until it restarts and
+	// then turns HTTPS off by itself.
+	if ag := adguard.Detect(ctx, svcs); strings.HasPrefix(ag.CertPath, a.Paths.ConfigDir+string(filepath.Separator)) {
+		a.ui.Warn("AdGuard Home still points at the deleted certificate and turns HTTPS off at its next start. In its web interface, open Settings > Encryption settings and choose another certificate or turn encryption off.")
 	}
 	return errs
 }

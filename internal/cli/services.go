@@ -13,6 +13,7 @@ import (
 
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/deploy"
+	"github.com/luizbizzio/local-https/internal/integrations/adguard"
 	"github.com/luizbizzio/local-https/internal/integrations/pihole"
 	"github.com/luizbizzio/local-https/internal/integrations/technitium"
 	"github.com/luizbizzio/local-https/internal/platform"
@@ -36,7 +37,7 @@ func (a *App) unitDir() string {
 // serviceKinds lists the integrations a certificate feeds.
 func serviceKinds(c *config.Certificate) []config.Kind {
 	switch c.Kind {
-	case config.KindPiholeFTL, config.KindLighttpd, config.KindTechnitium:
+	case config.KindPiholeFTL, config.KindLighttpd, config.KindTechnitium, config.KindAdGuard:
 		return []config.Kind{c.Kind}
 	}
 	return c.Services
@@ -62,6 +63,14 @@ func (a *App) serviceBuilder(ctx context.Context, cfg *config.Config) func(c *co
 		}
 		return *techInfo
 	}
+	var agInfo *adguard.Info
+	ag := func() adguard.Info {
+		if agInfo == nil {
+			in := adguard.Detect(ctx, svcs)
+			agInfo = &in
+		}
+		return *agInfo
+	}
 	logf := func(m string) { a.ui.Info("%s", m) }
 	return func(c *config.Certificate) []deploy.Service {
 		var out []deploy.Service
@@ -83,6 +92,12 @@ func (a *App) serviceBuilder(ctx context.Context, cfg *config.Config) func(c *co
 				}
 				out = append(out, technitium.Service{Services: svcs, Unit: in.Unit, Addr: addr, ServerName: cfg.Identity.Domain,
 					RestartOnDeploy: in.NeedsRestartOnDeploy(pfx), Log: logf})
+			case config.KindAdGuard:
+				s := adguard.Service{Services: svcs, Unit: ag().Unit, ServerName: cfg.Identity.Domain, Log: logf}
+				if c.Health != nil {
+					s.Addr = c.Health.Address
+				}
+				out = append(out, s)
 			}
 		}
 		if c.Kind == config.KindManual && (len(c.Reload) > 0 || c.Health != nil) {

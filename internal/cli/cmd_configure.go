@@ -195,7 +195,12 @@ func (a *App) configureIntegrations(ctx context.Context, cfg *config.Config, o *
 		}
 		techID = id
 	}
-	if len(touched) > 0 || techID != "" {
+	agID, err := a.prepareAdGuard(ctx, cfg, svcs)
+	if err != nil {
+		a.ui.Error("AdGuard Home: %v", err)
+		return ExitError
+	}
+	if len(touched) > 0 || techID != "" || agID != "" {
 		if err := cfg.Save(a.Paths.ConfigFile, a.PublicSpec); err != nil {
 			a.ui.Error("save config: %v", err)
 			return ExitError
@@ -207,7 +212,12 @@ func (a *App) configureIntegrations(ctx context.Context, cfg *config.Config, o *
 		}
 	}
 	if techID != "" {
-		return a.configureTechnitiumAPI(ctx, cfg, techID, tech)
+		if code := a.configureTechnitiumAPI(ctx, cfg, techID, tech); code != ExitOK {
+			return code
+		}
+	}
+	if agID != "" {
+		return a.configureAdGuardAPI(ctx, cfg, agID)
 	}
 	return ExitOK
 }
@@ -262,6 +272,11 @@ func (a *App) addServiceCert(cfg *config.Config, kind config.Kind, constraints s
 		id, file, group, format = "pihole", "tls.pem", "pihole", config.FormatBundle
 	case config.KindLighttpd:
 		id, file, group, format = "pihole", "server.pem", "www-data", config.FormatBundle
+	case config.KindAdGuard:
+		// AdGuard Home runs as root. The key is listed first: AdGuard Home
+		// reloads when the certificate file changes and reads both files
+		// then, so the key must already be the new one.
+		id, group = "adguard", "root"
 	default:
 		return "", fmt.Errorf("unsupported service %s", kind)
 	}
@@ -275,8 +290,14 @@ func (a *App) addServiceCert(cfg *config.Config, kind config.Kind, constraints s
 	if err := a.ensureServiceDir(dir, group); err != nil {
 		return "", err
 	}
-	cfg.Certificates = append(cfg.Certificates, config.Certificate{ID: id, Kind: kind, HostIdentity: true, Constraints: constraints,
-		Outputs: []config.Output{{Format: format, Path: filepath.Join(dir, file), Owner: "root", Group: group, Mode: "0640"}}})
+	outputs := []config.Output{{Format: format, Path: filepath.Join(dir, file), Owner: "root", Group: group, Mode: "0640"}}
+	if kind == config.KindAdGuard {
+		outputs = []config.Output{
+			{Format: config.FormatKey, Path: filepath.Join(dir, "key.pem"), Owner: "root", Group: group, Mode: "0600"},
+			{Format: config.FormatFullChain, Path: filepath.Join(dir, "fullchain.pem"), Owner: "root", Group: group, Mode: "0644"},
+		}
+	}
+	cfg.Certificates = append(cfg.Certificates, config.Certificate{ID: id, Kind: kind, HostIdentity: true, Constraints: constraints, Outputs: outputs})
 	return id, cfg.Validate()
 }
 

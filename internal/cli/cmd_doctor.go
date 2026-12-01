@@ -416,6 +416,12 @@ func (d *doctor) checkCertificates(ctx context.Context, cfg *config.Config, st *
 				} else {
 					d.add(name+" (Technitium)", sevWarn, "the Technitium HTTPS web service is not reachable on loopback", "check that Technitium is running and its web service HTTPS is enabled")
 				}
+			case config.KindAdGuard:
+				if c.Health != nil && c.Health.Address != "" {
+					d.checkServed(ctx, name+" (AdGuard Home)", c.Health.Address, cfg.Identity.Domain, root, cs)
+				} else {
+					d.add(name+" (AdGuard Home)", sevWarn, "AdGuard Home has not been pointed at this certificate yet", "local-https --configure")
+				}
 			}
 		}
 		if c.Health != nil && c.Health.Address != "" {

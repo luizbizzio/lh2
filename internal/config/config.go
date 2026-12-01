@@ -186,11 +186,12 @@ const (
 	KindPiholeFTL  Kind = "pihole-ftl"
 	KindLighttpd   Kind = "pihole-lighttpd"
 	KindTechnitium Kind = "technitium"
+	KindAdGuard    Kind = "adguard-home"
 )
 
 func (k Kind) valid() bool {
 	switch k {
-	case KindManual, KindLegacyV1, KindPiholeFTL, KindLighttpd, KindTechnitium:
+	case KindManual, KindLegacyV1, KindPiholeFTL, KindLighttpd, KindTechnitium, KindAdGuard:
 		return true
 	}
 	return false
