@@ -45,24 +45,27 @@ const check = (cond, what, detail = '') => {
 };
 
 const browser = await engine.launch({ headless: true });
-const context = await browser.newContext({ acceptDownloads: true });
-// Every request the context makes, including service workers and beacons
+// Every request any context makes, including service workers and beacons
 // sent while a page closes.
 const everything = [];
-context.on('request', (r) => everything.push(r));
-await context.addInitScript(() => {
-  window.__csp = [];
-  document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
-});
+const contexts = [];
 
+// Each scenario gets a fresh browser context, like a link opened anew.
 async function open(fragment) {
+  const context = await browser.newContext({ acceptDownloads: true });
+  contexts.push(context);
+  context.on('request', (r) => everything.push(r));
+  await context.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
+  });
   const page = await context.newPage();
   const log = { requests: [], errors: [], dialogs: 0, parsedAt: -1 };
   page.on('request', (r) => log.requests.push(r));
   page.on('console', (m) => { if (m.type() === 'error') log.errors.push(m.text()); });
   page.on('pageerror', (e) => log.errors.push(String(e)));
   page.on('dialog', async (d) => { log.dialogs++; await d.dismiss(); });
-  const resp = await page.goto(base + '/connect/' + fragment);
+  const resp = await page.goto(base + '/connect/' + fragment, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.state, null, { timeout: 30000 });
   log.parsedAt = log.requests.length;
   return { page, log, resp };
@@ -144,11 +147,11 @@ for (const [name, frag] of [['private key', fix.keyFragment], ...fix.badFragment
 {
   const { page, log } = await open('');
   check(await page.evaluate(() => document.documentElement.dataset.state) === 'no-link', 'without a link, the page says what to do');
-  await page.goto(base + '/connect/' + fix.fragment);
+  await page.goto(base + '/connect/' + fix.fragment, { waitUntil: 'commit' });
   await page.waitForFunction(() => document.documentElement.dataset.state === 'parsed');
   check(await page.textContent('#fp') === fix.sha256, 'a link opened in the same tab is read', await page.textContent('#fp'));
   check(await page.evaluate(() => location.hash) === '', 'a link opened in the same tab leaves the address bar', await page.evaluate(() => location.href));
-  await page.goto(base + '/connect/' + fix.keyFragment);
+  await page.goto(base + '/connect/' + fix.keyFragment, { waitUntil: 'commit' });
   await page.waitForFunction(() => document.documentElement.dataset.state === 'error');
   check(await page.isHidden('#result'), 'a bad link after a good one hides the previous result');
   await auditNetwork(log, 'same-tab links');
@@ -161,7 +164,7 @@ for (const [name, frag] of [['private key', fix.keyFragment], ...fix.badFragment
 await new Promise((r) => setTimeout(r, 1000));
 await auditNetwork({ requests: everything, parsedAt: everything.length }, 'whole run');
 
-await context.close();
-await browser.close();
+for (const c of contexts) await within(c.close(), 10000);
+await within(browser.close(), 10000);
 console.log(JSON.stringify({ engine: engineName, version: browser.version(), result: failed ? 'FAIL' : 'PASS' }));
 process.exit(failed ? 1 : 0);
