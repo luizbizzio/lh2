@@ -10,6 +10,7 @@
 package ca
 
 import (
+	"crypto"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -183,6 +184,33 @@ func (s Store) issueIntermediate(cfg *config.Config, root *x509.Certificate, now
 	if err != nil {
 		return nil, err
 	}
+	return s.issueIntermediateWith(cfg, root, signer, now)
+}
+
+// RenewIntermediate issues a new intermediate generation signed by
+// rootKey, which may come from an offline root backup and is used only in
+// memory. The key must belong to this host's root certificate.
+func (s Store) RenewIntermediate(cfg *config.Config, rootKey crypto.Signer, now time.Time) (*x509.Certificate, error) {
+	if cfg.Profile != config.ProfileStandard {
+		return nil, errors.New("migrated v1 installations have no intermediate CA")
+	}
+	root, err := s.LoadRoot(config.ProfileStandard)
+	if err != nil {
+		return nil, err
+	}
+	if !pki.PublicKeysEqual(root.PublicKey, rootKey.Public()) {
+		return nil, errors.New("this key does not belong to the Root CA of this host")
+	}
+	return s.issueIntermediateWith(cfg, root, rootKey, now)
+}
+
+// CurrentIntermediate returns the intermediate certificate in use.
+func (s Store) CurrentIntermediate() (*x509.Certificate, error) {
+	c, _, err := s.loadIntermediate()
+	return c, err
+}
+
+func (s Store) issueIntermediateWith(cfg *config.Config, root *x509.Certificate, signer crypto.Signer, now time.Time) (*x509.Certificate, error) {
 	scope, err := ScopeFor(cfg)
 	if err != nil {
 		return nil, err

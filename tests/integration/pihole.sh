@@ -17,7 +17,7 @@ install_pihole
 
 step "Install local-https"
 sudo install -m 0755 "$BIN" /usr/local/sbin/local-https
-sudo LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_AUTO_PIHOLE=1 local-https --install --domain pi.hole --yes
+sudo LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_AUTO_PIHOLE=1 local-https --install --domain pi.hole --yes || { pihole_diagnostics; fail "install failed"; }
 PEM=/etc/local-https/deploy/pihole/tls.pem
 CA=/etc/local-https/rootCA.crt
 [ "$(sudo pihole-FTL --config webserver.tls.cert)" = "$PEM" ] || fail "FTL does not point at $PEM"

@@ -37,19 +37,19 @@ ROOT_FP=$(file_fp "$DIR/rootCA.crt")
 sudo sha256sum "$DIR"/rootCA.crt "$DIR"/rootCA.key "$DIR"/server.crt "$DIR"/server.key "$DIR"/server.pem "$DIR"/server.pfx "$DIR"/.pfx-pass > /tmp/v1-files.sha
 sudo stat -c '%n %a %U:%G' "$DIR" "$DIR"/* "$DIR"/.pfx-pass > /tmp/v1-modes.txt
 cat /tmp/v1-modes.txt
-FTL_FP=$(served_fp 127.0.0.1:443 pi.hole)
+FTL_FP=$(served_fp 127.0.0.1:443 pi.hole) || { pihole_diagnostics; fail "FTL does not serve v1's certificate"; }
 FTL_PID=$(mainpid pihole-FTL)
 
 step "Replace the binary with 2.0 and run v1's own timer service"
 sudo install -m 0755 "$BIN" /usr/local/sbin/local-https
 sudo systemctl start local-https-renew.service
 sudo journalctl -u local-https-renew.service --no-pager -n 40
-[ -f /etc/local-https/config.json ] || fail "installation was not adopted"
-grep -q '"profile": "legacy-v1"' /etc/local-https/config.json || fail "wrong profile"
+sudo test -f /etc/local-https/config.json || fail "installation was not adopted"
+sudo grep -q '"profile": "legacy-v1"' /etc/local-https/config.json || fail "wrong profile"
 sudo sha256sum -c /tmp/v1-files.sha || fail "v1 files changed during adoption"
 [ "$(mainpid pihole-FTL)" = "$FTL_PID" ] || fail "FTL restarted during adoption"
 [ "$(served_fp 127.0.0.1:443 pi.hole)" = "$FTL_FP" ] || fail "served certificate changed during adoption"
-grep -q "cert_renewed='0'" /var/lib/local-https/state.env || fail "state.env not maintained"
+sudo grep -q "cert_renewed='0'" /var/lib/local-https/state.env || fail "state.env not maintained"
 sudo local-https --check
 sudo local-https --status
 sudo local-https --print-ca | openssl x509 -noout -fingerprint -sha256 | grep -q "$ROOT_FP" || fail "--print-ca changed"
@@ -78,8 +78,8 @@ NEW_FP=$(file_fp "$DIR/server.crt")
 [ "$(served_fp 127.0.0.1:443 pi.hole)" = "$NEW_FP" ] || fail "FTL does not serve the renewed certificate"
 verify_served 127.0.0.1:443 pi.hole "$DIR/rootCA.crt" || fail "renewed certificate does not verify against the v1 root"
 [ "$(file_fp $DIR/rootCA.crt)" = "$ROOT_FP" ] || fail "root changed"
-grep -q "cert_renewed='1'" /var/lib/local-https/state.env || fail "state.env not updated"
-days=$(( ( $(date -d "$(openssl x509 -in $DIR/server.crt -noout -enddate | cut -d= -f2)" +%s) - $(date +%s) ) / 86400 ))
+sudo grep -q "cert_renewed='1'" /var/lib/local-https/state.env || fail "state.env not updated"
+days=$(cert_days "$DIR/server.crt")
 [ "$days" -ge 39 ] && [ "$days" -le 40 ] || fail "legacy 40-day policy not kept ($days days)"
 sudo openssl pkcs12 -in "$DIR/server.pfx" -passin "file:$DIR/.pfx-pass" -nokeys -noout || fail "PFX does not open with v1's password"
 for f in rootCA.crt rootCA.key server.crt server.key server.pem server.pfx .pfx-pass; do

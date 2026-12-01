@@ -71,6 +71,13 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
       - run: go build -trimpath -o local-https ./cmd/local-https
       - run: bash tests/integration/pihole.sh ./local-https
+      - name: Diagnostics
+        if: failure()
+        run: |
+          sudo ls -la /etc/local-https /etc/local-https/deploy /etc/local-https/deploy/pihole || true
+          sudo cat /var/lib/local-https/state.json || true
+          sudo tail -n 80 /var/log/pihole/FTL.log || true
+          sudo tail -n 40 /var/log/pihole/webserver.log || true
 
   technitium:
     name: Technitium DNS Server
@@ -108,6 +115,8 @@ jobs:
           sudo ls -la /etc/ssl/servercerts /etc/local-https /var/lib/local-https || true
           sudo cat /var/lib/local-https/state.json || true
           sudo journalctl -u local-https-renew.service -u pihole-FTL --no-pager -n 100 || true
+          sudo tail -n 80 /var/log/pihole/FTL.log || true
+          sudo tail -n 40 /var/log/pihole/webserver.log || true
 
   browsers-linux:
     name: Browsers (Linux)

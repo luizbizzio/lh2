@@ -20,16 +20,30 @@ step() { echo; echo "=== $*"; }
 
 # served_fp ADDR NAME: SHA-256 fingerprint of the certificate served at ADDR.
 served_fp() {
-  echo | openssl s_client -connect "$1" -servername "$2" 2>/dev/null | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2
+  local fp
+  fp=$(echo | timeout 10 openssl s_client -connect "$1" -servername "$2" 2>/dev/null | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)
+  [ -n "$fp" ] || return 1
+  echo "$fp"
 }
 
-# file_fp FILE: SHA-256 fingerprint of a PEM certificate file.
-file_fp() { openssl x509 -in "$1" -noout -fingerprint -sha256 | cut -d= -f2; }
+# file_fp FILE: SHA-256 fingerprint of a PEM certificate file. Read as root:
+# v1 keeps certificates in a 0750 root:certs directory.
+file_fp() { sudo cat "$1" | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2; }
+
+# cert_days FILE: whole days until the certificate in FILE expires.
+cert_days() {
+  local end
+  end=$(sudo cat "$1" | openssl x509 -noout -enddate | cut -d= -f2)
+  echo $(( ( $(date -d "$end" +%s) - $(date +%s) ) / 86400 ))
+}
 
 # verify_served ADDR NAME CAFILE: full chain and host name verification.
 verify_served() {
-  local out
-  out=$(echo | openssl s_client -connect "$1" -servername "$2" -CAfile "$3" -verify_return_error -verify_hostname "$2" 2>&1) || true
+  local out ca
+  ca=$(mktemp)
+  sudo cat "$3" > "$ca"
+  out=$(echo | openssl s_client -connect "$1" -servername "$2" -CAfile "$ca" -verify_return_error -verify_hostname "$2" 2>&1) || true
+  rm -f "$ca"
   echo "$out" | grep -q "Verify return code: 0 (ok)" || { echo "$out" | tail -20; return 1; }
 }
 
@@ -77,6 +91,20 @@ EOF
   [ "$ok" = 1 ] || fail "Pi-hole installer failed three times"
   pihole-FTL --version
   wait_for dig +time=1 +tries=1 @127.0.0.1 pi.hole || fail "Pi-hole DNS did not start"
+  # Baseline: FTL must serve HTTPS with its own certificate before Local
+  # HTTPS touches anything, so a failure later is ours, not the runner's.
+  wait_for served_fp 127.0.0.1:443 pi.hole || { pihole_diagnostics; fail "Pi-hole FTL does not serve HTTPS on :443 by itself"; }
+  [ -n "$(served_fp 127.0.0.1:443 pi.hole)" ] || { pihole_diagnostics; fail "Pi-hole FTL does not serve HTTPS on :443 by itself"; }
+}
+
+pihole_diagnostics() {
+  echo "--- FTL diagnostics"
+  sudo pihole-FTL --config webserver.port || true
+  sudo pihole-FTL --config webserver.tls.cert || true
+  sudo ss -ltnp | grep -E 'pihole|:443|:80 ' || true
+  sudo tail -n 60 /var/log/pihole/FTL.log || true
+  sudo tail -n 30 /var/log/pihole/webserver.log || true
+  sudo journalctl -u pihole-FTL --no-pager -n 40 || true
 }
 
 # expect_mode PATH "MODE USER:GROUP"
