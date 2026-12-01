@@ -38,7 +38,13 @@ for v in "$i" "$a" "$r"; do [ "$v" -le "$BUDGET_KB" ] || fail "peak RSS $v kB is
 step "linux/armv6 under QEMU (functional)"
 sudo apt-get install -y -qq qemu-user-static >/dev/null
 mkdir -p "$W/arm" && chmod 750 "$W/arm"
-qemu-arm-static "$W/lh-armv6" --version | grep -q "local-https" || fail "armv6 --version"
+[ "$(qemu-arm-static "$W/lh-armv6" --version | awk '{print $1}')" = local-https ] || fail "armv6 --version"
 env LOCAL_HTTPS_DATA_DIR="$W/arm" LOCAL_HTTPS_NONINTERACTIVE=1 qemu-arm-static "$W/lh-armv6" --install --domain pi.hole --yes >/dev/null || fail "armv6 --install"
-env LOCAL_HTTPS_DATA_DIR="$W/arm" LOCAL_HTTPS_NONINTERACTIVE=1 qemu-arm-static "$W/lh-armv6" --status | grep -q "pi.hole" || fail "armv6 --status"
+# Capture first: grep -q exits at the first match, and with pipefail the
+# writer's SIGPIPE would fail the pipeline.
+status=$(env LOCAL_HTTPS_DATA_DIR="$W/arm" LOCAL_HTTPS_NONINTERACTIVE=1 qemu-arm-static "$W/lh-armv6" --status) || fail "armv6 --status"
+case "$status" in
+  *pi.hole*) ;;
+  *) printf '%s\n' "$status"; fail "armv6 --status does not show the installation" ;;
+esac
 echo "PASS: resources"
