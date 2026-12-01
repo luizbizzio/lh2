@@ -17,7 +17,7 @@ actually executed, with where they ran.
 | 2 | Migration, Pi-hole/Lighttpd/Technitium/Tailscale, renewal, deploy transactions, scheduler, doctor, recover, backup/restore, ledger, root backup/offline root, browser name-constraint matrix, strict/compatibility modes (ADR 0012) | in progress (see checklist) |
 | 3 | Windows/macOS/FreeBSD adapters, installers + `lh-verify`, updater, release tooling (no publishing), Docker | implemented (see checklist); signing keys to be generated offline by the maintainer |
 | 4 | Extra integrations, multi-cert UX, optional DNS records, website + `/connect` | implemented, gate met (CI 46740363610, integration 46740363368); manual phone pass and website deploy wait for the maintainer |
-| 5 | Security review, regression, docs, readiness report | not started |
+| 5 | Security review, regression, docs, readiness report | done; see [readiness-2.0.0.md](../release/readiness-2.0.0.md) (maintainer actions remain) |
 
 ## Phase 0 checklist
 
@@ -68,7 +68,7 @@ Phase 1 gate: CI green on Linux, macOS and Windows (run 46519158964) including r
 - [x] Ledger head/count cross-check in state and an anchor file (detects truncation); restore merges ledgers and fails closed
 - [x] Strict and compatibility modes (ADR 0012): separate narrow non-critical intermediate, explicit opt-in, detection of FTL with mbed TLS, `--strict-mode` with rollback, status/doctor, backup/restore/recovery of both lines
 - [x] CI integration workflow: real v1.1.2 install and migration with crash recovery, real Pi-hole 6, real Technitium, root/ACL tests, FTL criticality (stable and development)
-- [ ] v1 `--update` path end to end (needs the Phase 3 installer)
+- [x] v1 `--update` path end to end (Phase 5: `tests/integration/migration-v1-update.sh`)
 - [x] Real Lighttpd on Pi-hole 5's layout (Ubuntu's Lighttpd and mod_openssl, stub pihole/pihole-FTL v5): new install, rollback when port 443 is taken, purge; real v1.1.2 migration on that layout with v1's block kept byte for byte
 - [x] Move from the v1 root to the new hierarchy (ADR 0013): `--new-hierarchy`, then `--new-hierarchy activate`; integration-tested after both real v1 migrations
 - [x] Browser name-constraint matrix (Playwright Chromium/Firefox/WebKit on Linux; Chrome/Edge on Windows; Chrome/WebKit on macOS), both criticality variants
@@ -112,6 +112,18 @@ both criticality variants.
 - [x] Optional local DNS record for Pi-hole 6 (`--dns-record`: one record, others kept and re-checked, conflicts refused, no FTL restart); real Pi-hole 6 in CI
 - [ ] Technitium and AdGuard Home DNS records: not automated (credentials and zones); `--dns-record` prints the record to add (docs/integrations/dns-records.md)
 - [ ] Maintainer: manual iOS and Android pass of `/connect`, then approval to deploy the website
+
+## Phase 5 checklist
+
+- [x] Code review (`/code-review`, high) over the whole tree: 8 findings, all fixed (`ccc6b17`)
+- [x] Security self-review with checklist: [self-review-2.0.md](../security/self-review-2.0.md) (not an independent audit)
+- [x] User documentation: README, SECURITY.md, `docs/migration/from-1.x.md`, `docs/release/verify.md`, integration guides; website `/install`, `/docs`, `/security`, `/compatibility`
+- [x] Multi-architecture Docker build (amd64, arm64, ARMv7, ARMv6; not pushed)
+- [x] 1.x compatibility shim (`local-https.sh`) and an end-to-end test of 1.x's own `--update` into a signed 2.0.0
+- [x] Unit and race tests on Linux and Windows arm64 runners
+- [x] Regression run: CI and integration green on the final Phase 5 commit
+- [x] Release readiness report and final-integration checklist (`docs/release/`)
+- [ ] Maintainer actions listed in the readiness report (keys, `lh-verify-v1`, phones, pre-release, final integration), each with approval
 
 ## Decisions log (beyond the ADRs)
 
