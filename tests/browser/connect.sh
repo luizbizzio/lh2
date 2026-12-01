@@ -8,8 +8,9 @@
 # /connect in Playwright Chromium, Firefox and WebKit: builds the site
 # (tools/site/build.sh), serves it on loopback with the real _headers
 # (tools/sitepreview) and runs connect.mjs in each engine. Trusts nothing
-# and changes no system setting; Playwright downloads its browsers, so it
-# runs in CI.
+# and changes no system setting. The browsers' system packages must be
+# installed first (npx playwright install-deps chromium firefox webkit; the
+# CI job does that in its own step).
 #
 #   tests/browser/connect.sh [RESULTS_DIR]
 set -euo pipefail
@@ -31,7 +32,7 @@ done
 
 cd tests/browser
 npm ci --no-audit --no-fund
-npx playwright install --with-deps chromium firefox webkit >/dev/null
+npx playwright install chromium firefox webkit >/dev/null
 status=0
 for engine in chromium firefox webkit; do
   timeout 360 node connect.mjs "$engine" http://127.0.0.1:8090 "$WORK/fix" | tee -a "$OUT/connect-results.jsonl" || status=1
