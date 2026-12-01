@@ -219,7 +219,8 @@ func (a *App) commands() []command {
 			spec: spec{flags: []string{"--all", "--intermediate", "--root"}, values: []string{"--cert", "--root-backup", "--passphrase-file", "--reason"}}, run: (*App).cmdRecover},
 		{names: []string{"--revoke", "revoke"}, usage: "<serial>", help: "Record a certificate as revoked and replace it if it is in use",
 			spec: spec{positional: 1}, run: (*App).cmdRevoke},
-		{names: []string{"--doctor", "doctor"}, help: "Diagnose certificates, permissions and services", phase: "Phase 2"},
+		{names: []string{"--doctor", "doctor"}, usage: "[--report] [--json]", help: "Diagnose certificates, keys, permissions, services and schedule (--report masks names for sharing)",
+			spec: spec{flags: []string{"--report"}}, run: (*App).cmdDoctor},
 		{names: []string{"--update", "update"}, help: "Install a newer signed release", phase: "Phase 3"},
 		{names: []string{"--connect", "connect"}, help: "Print a /connect link to transfer the public Root CA", phase: "Phase 4"},
 	}

@@ -425,3 +425,35 @@ func mustInter(t *testing.T, h *harness) *x509.Certificate {
 func jsonString(s string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
 }
+
+func TestDoctor(t *testing.T) {
+	h := newHarness(t)
+	if code, o, e := h.run("--doctor"); code != ExitError || !strings.Contains(o+e, "not installed") {
+		t.Fatalf("doctor without installation: %d %s", code, o)
+	}
+	installedWithCert(t, h)
+	code, o, e := h.run("--doctor")
+	for _, want := range []string{"Compromise ledger: intact", "Root CA key: ONLINE", "local-https --backup-root", "Name constraints: names", "Certificate web: expires"} {
+		if !strings.Contains(o+e, want) {
+			t.Fatalf("doctor output lacks %q (code %d):\n%s\n%s", want, code, o, e)
+		}
+	}
+	// --report masks the host name, the domain and addresses.
+	_, rep, _ := h.run("--doctor", "--report")
+	for _, leak := range []string{"home.lan", "192.168.1.10", "pihole"} {
+		if strings.Contains(rep, leak) {
+			t.Fatalf("--report leaks %q:\n%s", leak, rep)
+		}
+	}
+	// A missing output and a damaged ledger are problems.
+	if err := os.Remove(filepath.Join(h.root, "svc", "tls.pem")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.paths.LedgerAnchor, []byte(`{"count":5,"hash":"`+strings.Repeat("a", 64)+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, o, e = h.run("--doctor")
+	if code != ExitError || !strings.Contains(o+e, "output missing") || !strings.Contains(o+e, "Compromise ledger") {
+		t.Fatalf("doctor must report problems: %d\n%s\n%s", code, o, e)
+	}
+}

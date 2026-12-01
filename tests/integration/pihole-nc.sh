@@ -31,7 +31,7 @@ for v in critical noncritical; do
   dst=/etc/pihole/nc-$v.pem
   sudo install -o root -g pihole -m 0640 "$WORK/ftl-$v.pem" "$dst"
   want=$(openssl x509 -in "$WORK/ftl-$v.pem" -noout -fingerprint -sha256 | cut -d= -f2)
-  mark=$(sudo wc -l < /var/log/pihole/webserver.log)
+  mark=$(sudo cat /var/log/pihole/webserver.log | wc -l)
   sudo pihole-FTL --config webserver.tls.cert "$dst" >/dev/null
   sudo systemctl restart pihole-FTL
   served=""
