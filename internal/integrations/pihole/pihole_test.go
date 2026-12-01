@@ -78,7 +78,8 @@ func (f *fakeFTL) Run(_ context.Context, name string, args ...string) (execx.Res
 func TestFTLApplyRestore(t *testing.T) {
 	r := &fakeFTL{cfg: map[string]string{"webserver.tls.cert": `"/etc/pihole/tls.pem"`, "webserver.tls.validity": "47", "webserver.port": "80o,443os"}}
 	f := FTL{Runner: r, Services: platform.Services{Runner: r}, CertPath: "/etc/ssl/servercerts/server.pem",
-		DNSAddr: "127.0.0.1:1", DNSTimeout: 300 * time.Millisecond, CheckReadable: func(string, string) error { return nil }}
+		DNSAddr: "127.0.0.1:1", DNSTimeout: 300 * time.Millisecond, SelfRestartWait: 200 * time.Millisecond,
+		CheckReadable: func(string, string) error { return nil }}
 	ctx := context.Background()
 	if d, err := f.Drift(ctx); err != nil || !d {
 		t.Fatalf("drift: %v %v", d, err)
@@ -87,8 +88,9 @@ func TestFTLApplyRestore(t *testing.T) {
 	if err != nil || snap["webserver.tls.cert"] != "/etc/pihole/tls.pem" {
 		t.Fatalf("snapshot must unquote values: %v %v", snap, err)
 	}
-	// The DNS probe target is closed, so Apply reports a DNS error after
-	// restarting; settings must have been changed and FTL restarted once.
+	// No FTL serves the file here, so after the setting change Apply falls
+	// back to a service restart, then reports a DNS error (the probe target
+	// is closed); settings must have been changed and FTL restarted once.
 	_, err = f.Apply(ctx, false)
 	if err == nil || !strings.Contains(err.Error(), "DNS did not come back") {
 		t.Fatalf("expected DNS wait failure in the fake environment, got %v", err)

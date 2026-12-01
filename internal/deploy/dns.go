@@ -88,3 +88,39 @@ func WaitForDNS(ctx context.Context, addr, name string, start time.Time, timeout
 		}
 	}
 }
+
+// OutageMeter measures the longest DNS outage seen by repeated probes. An
+// outage counts from the last successful answer before it to the first
+// answer after it, so the result is an upper bound.
+type OutageMeter struct {
+	Addr, Name string
+	lastOK     time.Time
+	down       time.Time
+	// Max is the longest outage seen so far.
+	Max time.Duration
+	// Up reports whether the last probe was answered.
+	Up bool
+}
+
+// Probe sends one query and updates the measurement.
+func (m *OutageMeter) Probe(ctx context.Context) {
+	err := ProbeDNS(ctx, m.Addr, m.Name)
+	now := time.Now()
+	if err != nil {
+		if m.down.IsZero() {
+			m.down = m.lastOK
+			if m.down.IsZero() {
+				m.down = now
+			}
+		}
+		m.Up = false
+		return
+	}
+	if !m.down.IsZero() {
+		if d := now.Sub(m.down); d > m.Max {
+			m.Max = d
+		}
+		m.down = time.Time{}
+	}
+	m.lastOK, m.Up = now, true
+}

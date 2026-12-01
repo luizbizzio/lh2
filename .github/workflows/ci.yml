@@ -50,7 +50,9 @@ jobs:
         run: |
           # The core must never shell out to openssl; tests may use it as an
           # independent relying party.
-          if grep -rn --include='*.go' -E '"openssl"' . | grep -v '_test.go' ; then
+          # Matches executing it (LookPath/Run/Command with "openssl" as the
+          # program); naming the library in strings is fine.
+          if grep -rn --include='*.go' -E '(LookPath|Run|Command|CommandContext)\(([^,()]*, *)?"openssl"' . | grep -v '_test.go' ; then
             echo "Non-test code references the openssl binary"; exit 1
           fi
 

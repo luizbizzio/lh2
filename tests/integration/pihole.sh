@@ -32,7 +32,10 @@ served_fp 127.0.0.1:443 pi.hole >/dev/null || fail "FTL must keep serving its ow
 sudo test ! -e /etc/local-https/ca/compat-intermediate.json || fail "compatibility intermediate created without approval"
 
 step "Approve compatibility mode for Pi-hole FTL"
-sudo LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_AUTO_PIHOLE=1 local-https --configure --compatibility-mode || { pihole_diagnostics; fail "configure failed"; }
+sudo LOCAL_HTTPS_NONINTERACTIVE=1 LOCAL_HTTPS_AUTO_PIHOLE=1 local-https --configure --compatibility-mode | tee /tmp/configure.txt || { pihole_diagnostics; fail "configure failed"; }
+# FTL restarts itself when webserver.tls.cert changes; no service restart
+# (measured at about 60 s of DNS downtime) may follow.
+grep -Eq "while FTL restarted itself|DNS answered throughout" /tmp/configure.txt || fail "FTL's own restart was not used"
 PEM=/etc/local-https/deploy/pihole/tls.pem
 CA=/etc/local-https/rootCA.crt
 [ "$(sudo pihole-FTL --config webserver.tls.cert)" = "$PEM" ] || fail "FTL does not point at $PEM"
@@ -47,7 +50,8 @@ systemctl is-active --quiet local-https-renew.timer || fail "renewal timer not a
 echo | openssl s_client -connect 127.0.0.1:443 -servername pi.hole -showcerts 2>/dev/null |
   awk '/BEGIN CERT/{n++} n==2' | sed -n '/BEGIN CERT/,/END CERT/p' > /tmp/served-inter.pem
 openssl x509 -in /tmp/served-inter.pem -noout -subject | grep -q "Compatibility" || fail "FTL must serve the compatibility intermediate"
-openssl x509 -in /tmp/served-inter.pem -noout -text | grep -q "X509v3 Name Constraints:$" || fail "compatibility constraints must be non-critical"
+nc=$(openssl x509 -in /tmp/served-inter.pem -noout -text | grep "X509v3 Name Constraints")
+[ -n "$nc" ] && ! echo "$nc" | grep -q critical || fail "compatibility constraints must be present and non-critical: $nc"
 strict=$(sudo sh -c 'ls /etc/local-https/ca/intermediate-*.crt' | head -1)
 sudo openssl x509 -in "$strict" -noout -text | grep -q "X509v3 Name Constraints: critical" || fail "the strict intermediate must stay critical"
 sudo local-https --status | tee /tmp/status.txt

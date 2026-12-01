@@ -324,7 +324,9 @@ func (d *doctor) checkMode(check, path string, want uint32) {
 		d.add(check, sevFail, err.Error(), "")
 		return
 	}
-	if mode&^want != 0 || uid != 0 {
+	// Owned by root (or by the user running Local HTTPS, which is root in
+	// production), like keystore's trusted owners.
+	if mode&^want != 0 || (uid != 0 && uid != os.Geteuid()) {
 		d.add(check, sevFail, fmt.Sprintf("%s has mode %04o owner uid %d; expected %04o owned by root", path, mode, uid, want), "chmod "+fmt.Sprintf("%o", want)+" "+path+" && chown root "+path)
 	}
 }

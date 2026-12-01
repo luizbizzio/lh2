@@ -10,8 +10,10 @@ package deploy
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -120,4 +122,26 @@ func CheckTLSChain(ctx context.Context, addr string, root *x509.Certificate) (*x
 	}
 	conn.Close()
 	return leaf, nil
+}
+
+// ServedFingerprint returns the SHA-256 (hex) of the leaf certificate
+// served at addr. It does not verify the chain: it only tells whether a
+// service has switched to a given certificate. Trust is checked separately
+// with CheckTLS or WaitForCertificate.
+func ServedFingerprint(ctx context.Context, addr, serverName string) (string, error) {
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second},
+		Config: &tls.Config{ServerName: serverName, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	c, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	certs := c.(*tls.Conn).ConnectionState().PeerCertificates
+	if len(certs) == 0 {
+		return "", errors.New("no certificate served")
+	}
+	sum := sha256.Sum256(certs[0].Raw)
+	return hex.EncodeToString(sum[:]), nil
 }

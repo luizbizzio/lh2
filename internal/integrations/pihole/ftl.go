@@ -8,26 +8,37 @@ package pihole
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/execx"
+	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/platform"
+	"github.com/luizbizzio/local-https/internal/secret"
 )
 
 // FTL deploys to the Pi-hole 6+ built-in web server.
 //
 // Verified upstream behaviour (pi-hole/FTL v6.9): webserver.tls.cert is a
 // PEM file holding the certificate (chain) and private key, readable by
-// the FTL user; changing it, or the file, takes effect only after an FTL
-// restart; there is no reload signal. FTL is also the DNS server, so each
-// restart briefly stops DNS for the network. This adapter therefore
-// restarts only when the file or settings changed, checks that FTL can read
-// the file first, measures the DNS gap, and is marked Disruptive so the
-// engine can schedule it in the restart window.
+// the FTL user. Changing webserver.tls.cert or webserver.tls.validity with
+// "pihole-FTL --config" makes the running FTL restart itself in place
+// within seconds and load the file (observed in CI). A new file at the same
+// path is loaded only after a service restart; there is no reload signal.
+// A "systemctl restart" right after FTL's own restart was measured to take
+// about 60 s (the stop hangs), so it is avoided: after a setting change
+// this adapter waits for FTL to serve the new certificate and restarts the
+// service only as a fallback. FTL is also the DNS server, so every restart
+// briefly stops DNS; the gap is measured and reported. FTL is restarted
+// only when the file or settings changed, FTL's user must be able to read
+// the file first, and the adapter is Disruptive so the engine can schedule
+// it in the restart window.
 type FTL struct {
 	Runner   execx.Runner
 	Services platform.Services
@@ -45,6 +56,13 @@ type FTL struct {
 	HealthTimeout time.Duration
 	// DNSTimeout bounds waiting for DNS after a restart (default 120 s).
 	DNSTimeout time.Duration
+	// SelfRestartWait bounds waiting for FTL's own restart after a setting
+	// change before falling back to a service restart (default 30 s).
+	SelfRestartWait time.Duration
+	// SelfRestartMin is how long a setting change is watched at least, so
+	// a restart that keeps serving the same certificate is still measured
+	// (default 5 s, at most half of SelfRestartWait).
+	SelfRestartMin time.Duration
 	// CheckReadable verifies file access for User (default platform.ReadableBy).
 	CheckReadable func(user, path string) error
 }
@@ -92,11 +110,101 @@ func (f FTL) Snapshot(ctx context.Context) (map[string]string, error) {
 	return map[string]string{"webserver.tls.cert": cert, "webserver.tls.validity": validity}, nil
 }
 
-func (f FTL) restart(ctx context.Context) (deploy.Report, error) {
-	dnsAddr := f.DNSAddr
-	if dnsAddr == "" {
-		dnsAddr = "127.0.0.1:53"
+func (f FTL) dnsAddr() string {
+	if f.DNSAddr != "" {
+		return f.DNSAddr
 	}
+	return "127.0.0.1:53"
+}
+
+// changeAndAwait applies setting changes, which make FTL restart itself,
+// and waits until FTL serves the certificate in certPath with DNS
+// answering. It measures the DNS gap from just before the change. If FTL
+// does not pick the change up within SelfRestartWait, the service is
+// restarted instead.
+func (f FTL) changeAndAwait(ctx context.Context, certPath string, change func() error) (deploy.Report, error) {
+	want := pemLeafFingerprint(certPath)
+	var addrs []string
+	if spec, err := ftlConfig(ctx, f.Runner, "webserver.port"); err == nil {
+		if eps, err := TLSEndpoints(spec); err == nil {
+			for _, ep := range eps {
+				addrs = append(addrs, ep.Addr)
+			}
+		}
+	}
+	m := &deploy.OutageMeter{Addr: f.dnsAddr(), Name: "pi.hole"}
+	m.Probe(ctx)
+	before := m.Up
+	start := time.Now()
+	if err := change(); err != nil {
+		return deploy.Report{}, err
+	}
+	wait := f.SelfRestartWait
+	if wait == 0 {
+		wait = 30 * time.Second
+	}
+	minWatch := f.SelfRestartMin
+	if minWatch == 0 {
+		minWatch = 5 * time.Second
+	}
+	minWatch = min(minWatch, wait/2)
+	for time.Since(start) < wait {
+		m.Probe(ctx)
+		if want != "" && m.Up && time.Since(start) >= minWatch && f.serving(ctx, addrs, want) {
+			rep := deploy.Report{Restarted: true}
+			switch {
+			case !before:
+				rep.Interruption = "DNS was not answering before the change"
+			case m.Max == 0:
+				rep.Interruption = "DNS answered throughout FTL's own restart"
+			default:
+				rep.Interruption = fmt.Sprintf("DNS unavailable for at most %.1f s while FTL restarted itself", m.Max.Seconds())
+			}
+			return rep, nil
+		}
+		select {
+		case <-ctx.Done():
+			return deploy.Report{Restarted: true}, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	rep, err := f.restart(ctx)
+	rep.Warning = "Pi-hole FTL did not load the new settings by itself within " + wait.String() + "; it was restarted"
+	return rep, err
+}
+
+func (f FTL) serving(ctx context.Context, addrs []string, want string) bool {
+	for _, a := range addrs {
+		if fp, err := deploy.ServedFingerprint(ctx, a, f.ServerName); err == nil && fp == want {
+			return true
+		}
+	}
+	return false
+}
+
+// pemLeafFingerprint returns the SHA-256 (hex) of the first certificate in
+// a PEM file, or "" when it cannot be read.
+func pemLeafFingerprint(path string) string {
+	b, err := keystore.ReadFileSafe(path, keystore.MaxSecretFile)
+	if err != nil {
+		return ""
+	}
+	defer secret.Wipe(b)
+	for {
+		var blk *pem.Block
+		blk, b = pem.Decode(b)
+		if blk == nil {
+			return ""
+		}
+		if blk.Type == "CERTIFICATE" {
+			sum := sha256.Sum256(blk.Bytes)
+			return hex.EncodeToString(sum[:])
+		}
+	}
+}
+
+func (f FTL) restart(ctx context.Context) (deploy.Report, error) {
+	dnsAddr := f.dnsAddr()
 	start := time.Now()
 	if err := f.Services.Restart(ctx, f.unit()); err != nil {
 		// A failed restart may have left FTL stopped: report it as
@@ -131,20 +239,22 @@ func (f FTL) Apply(ctx context.Context, filesChanged bool) (deploy.Report, error
 	if err != nil {
 		return deploy.Report{}, err
 	}
-	changed := false
-	if cert != f.CertPath {
-		if err := ftlSet(ctx, f.Runner, "webserver.tls.cert", f.CertPath); err != nil {
-			return deploy.Report{}, err
-		}
-		changed = true
+	if cert != f.CertPath || validity != "0" {
+		// FTL restarts itself on these changes; validity first so the
+		// certificate change is the last one.
+		return f.changeAndAwait(ctx, f.CertPath, func() error {
+			if validity != "0" {
+				if err := ftlSet(ctx, f.Runner, "webserver.tls.validity", "0"); err != nil {
+					return err
+				}
+			}
+			if cert != f.CertPath {
+				return ftlSet(ctx, f.Runner, "webserver.tls.cert", f.CertPath)
+			}
+			return nil
+		})
 	}
-	if validity != "0" {
-		if err := ftlSet(ctx, f.Runner, "webserver.tls.validity", "0"); err != nil {
-			return deploy.Report{}, err
-		}
-		changed = true
-	}
-	if !filesChanged && !changed {
+	if !filesChanged {
 		return deploy.Report{}, nil
 	}
 	return f.restart(ctx)
@@ -188,23 +298,32 @@ func (f FTL) Restore(ctx context.Context, s map[string]string) error {
 	if err != nil {
 		return err
 	}
-	changed := false
-	if v, ok := s["webserver.tls.cert"]; ok && v != cert {
-		if err := ftlSet(ctx, f.Runner, "webserver.tls.cert", v); err != nil {
-			return err
+	wantCert, certOK := s["webserver.tls.cert"]
+	wantValidity, validityOK := s["webserver.tls.validity"]
+	setCert := certOK && wantCert != cert
+	setValidity := validityOK && wantValidity != validity
+	if setCert || setValidity {
+		target := cert
+		if setCert {
+			target = wantCert
 		}
-		changed = true
-	}
-	if v, ok := s["webserver.tls.validity"]; ok && v != validity {
-		if err := ftlSet(ctx, f.Runner, "webserver.tls.validity", v); err != nil {
-			return err
-		}
-		changed = true
+		_, err := f.changeAndAwait(ctx, target, func() error {
+			if setValidity {
+				if err := ftlSet(ctx, f.Runner, "webserver.tls.validity", wantValidity); err != nil {
+					return err
+				}
+			}
+			if setCert {
+				return ftlSet(ctx, f.Runner, "webserver.tls.cert", wantCert)
+			}
+			return nil
+		})
+		return err
 	}
 	// FTL keeps serving what it loaded at its last start. If it was never
 	// restarted with the new files and no setting changed, the restored
 	// files match what it serves: restarting would only interrupt DNS.
-	if !changed && !deploy.Applied(s) {
+	if !deploy.Applied(s) {
 		return nil
 	}
 	_, err = f.restart(ctx)
@@ -215,12 +334,11 @@ func (f FTL) Restore(ctx context.Context, s map[string]string) error {
 // uninstall --purge-certs so FTL never points at a deleted file (v1 left it
 // pointing there; FTL then fails to start HTTPS).
 func (f FTL) Revert(ctx context.Context) error {
-	if err := ftlSet(ctx, f.Runner, "webserver.tls.cert", "/etc/pihole/tls.pem"); err != nil {
-		return err
-	}
-	if err := ftlSet(ctx, f.Runner, "webserver.tls.validity", "47"); err != nil {
-		return err
-	}
-	_, err := f.restart(ctx)
+	_, err := f.changeAndAwait(ctx, "/etc/pihole/tls.pem", func() error {
+		if err := ftlSet(ctx, f.Runner, "webserver.tls.validity", "47"); err != nil {
+			return err
+		}
+		return ftlSet(ctx, f.Runner, "webserver.tls.cert", "/etc/pihole/tls.pem")
+	})
 	return err
 }
