@@ -422,6 +422,12 @@ func (d *doctor) checkCertificates(ctx context.Context, cfg *config.Config, st *
 				} else {
 					d.add(name+" (AdGuard Home)", sevWarn, "AdGuard Home has not been pointed at this certificate yet", "local-https --configure")
 				}
+			case config.KindNginx:
+				if c.Health != nil && c.Health.Address != "" {
+					d.checkServed(ctx, name+" (Nginx)", c.Health.Address, cfg.Identity.Domain, root, cs)
+				} else {
+					d.add(name+" (Nginx)", sevInfo, "no server block using the Local HTTPS snippet was confirmed on loopback", "include the snippet in a server block, then run local-https --configure")
+				}
 			}
 		}
 		if c.Health != nil && c.Health.Address != "" {

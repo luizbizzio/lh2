@@ -217,9 +217,11 @@ func (a *App) configureIntegrations(ctx context.Context, cfg *config.Config, o *
 		}
 	}
 	if agID != "" {
-		return a.configureAdGuardAPI(ctx, cfg, agID)
+		if code := a.configureAdGuardAPI(ctx, cfg, agID); code != ExitOK {
+			return code
+		}
 	}
-	return ExitOK
+	return a.configureNginx(ctx, cfg, svcs)
 }
 
 func normalizeDomainAnswer(s string) (string, error) {
@@ -277,6 +279,9 @@ func (a *App) addServiceCert(cfg *config.Config, kind config.Kind, constraints s
 		// reloads when the certificate file changes and reads both files
 		// then, so the key must already be the new one.
 		id, group = "adguard", "root"
+	case config.KindNginx:
+		// The Nginx master process reads certificates as root.
+		id, group = "nginx", "root"
 	default:
 		return "", fmt.Errorf("unsupported service %s", kind)
 	}
@@ -291,7 +296,7 @@ func (a *App) addServiceCert(cfg *config.Config, kind config.Kind, constraints s
 		return "", err
 	}
 	outputs := []config.Output{{Format: format, Path: filepath.Join(dir, file), Owner: "root", Group: group, Mode: "0640"}}
-	if kind == config.KindAdGuard {
+	if kind == config.KindAdGuard || kind == config.KindNginx {
 		outputs = []config.Output{
 			{Format: config.FormatKey, Path: filepath.Join(dir, "key.pem"), Owner: "root", Group: group, Mode: "0600"},
 			{Format: config.FormatFullChain, Path: filepath.Join(dir, "fullchain.pem"), Owner: "root", Group: group, Mode: "0644"},

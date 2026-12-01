@@ -17,6 +17,7 @@ import (
 
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/integrations/adguard"
+	"github.com/luizbizzio/local-https/internal/integrations/nginx"
 	"github.com/luizbizzio/local-https/internal/integrations/pihole"
 	"github.com/luizbizzio/local-https/internal/integrations/technitium"
 	"github.com/luizbizzio/local-https/internal/keystore"
@@ -68,6 +69,14 @@ func (a *App) cmdUninstall(o *opts) int {
 		u.Println("\nKept: Root CA, keys, certificates and configuration. Certificates will no longer be renewed.")
 	}
 	u.Println("")
+	if purge && runtime.GOOS == "linux" {
+		// Deleting the files an included snippet points at would make the
+		// next Nginx reload or start fail.
+		if ng := nginx.Detect(ctx, a.Runner, platform.Services{Runner: a.Runner}, nginxConfDir); ng.Included {
+			u.Error("Nginx includes %s, which points at certificates --purge-certs would delete; Nginx would then fail to start. Remove the include lines, reload Nginx, and run the uninstall again. Nothing was changed.", ng.Snippet)
+			return ExitError
+		}
+	}
 	if !o.has("--yes") {
 		if !a.typed("UNINSTALL", "Type UNINSTALL to continue") {
 			u.Error("Cancelled.")
@@ -162,6 +171,11 @@ func (a *App) unhookServicesForPurge(ctx context.Context) []error {
 	// Changing AdGuard Home's settings needs its password, which is never
 	// stored; it keeps serving the loaded certificate until it restarts and
 	// then turns HTTPS off by itself.
+	if ng := nginx.Detect(ctx, a.Runner, svcs, nginxConfDir); ng.Snippet != "" {
+		if b, err := keystore.ReadFileSafe(ng.Snippet, 1<<16); err == nil && strings.HasPrefix(string(b), nginx.Marker) {
+			errs = append(errs, keystore.RemoveFile(ng.Snippet))
+		}
+	}
 	if ag := adguard.Detect(ctx, svcs); strings.HasPrefix(ag.CertPath, a.Paths.ConfigDir+string(filepath.Separator)) {
 		a.ui.Warn("AdGuard Home still points at the deleted certificate and turns HTTPS off at its next start. In its web interface, open Settings > Encryption settings and choose another certificate or turn encryption off.")
 	}

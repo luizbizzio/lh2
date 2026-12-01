@@ -60,6 +60,31 @@ func (s Services) Restart(ctx context.Context, name string) error {
 	return nil
 }
 
+// Reload asks a service to re-read its configuration without stopping
+// (systemctl reload, or service NAME reload).
+func (s Services) Reload(ctx context.Context, name string) error {
+	if !ValidUnitName(name) {
+		return fmt.Errorf("invalid service name %q", name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var res execx.Result
+	var err error
+	switch {
+	case s.hasSystemctl():
+		res, err = s.Runner.Run(ctx, "systemctl", "reload", "--", name)
+	default:
+		if _, lerr := s.Runner.LookPath("service"); lerr != nil {
+			return errors.New("neither systemctl nor service is available")
+		}
+		res, err = s.Runner.Run(ctx, "service", name, "reload")
+	}
+	if err != nil {
+		return fmt.Errorf("reload %s: %w: %s", name, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	return nil
+}
+
 // Show returns one systemd unit property (systemctl show -p P --value).
 func (s Services) Show(ctx context.Context, name, prop string) (string, error) {
 	if !ValidUnitName(name) || !regexp.MustCompile(`^[A-Za-z]+$`).MatchString(prop) {

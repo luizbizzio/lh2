@@ -14,6 +14,7 @@ import (
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/integrations/adguard"
+	"github.com/luizbizzio/local-https/internal/integrations/nginx"
 	"github.com/luizbizzio/local-https/internal/integrations/pihole"
 	"github.com/luizbizzio/local-https/internal/integrations/technitium"
 	"github.com/luizbizzio/local-https/internal/platform"
@@ -25,6 +26,7 @@ const (
 	lighttpdOpenSSL  = "/usr/lib/lighttpd/mod_openssl.so"
 	defaultUnitDir   = "/etc/systemd/system"
 	technitiumTLSDef = "127.0.0.1:53443"
+	nginxConfDir     = "/etc/nginx"
 )
 
 func (a *App) unitDir() string {
@@ -37,7 +39,7 @@ func (a *App) unitDir() string {
 // serviceKinds lists the integrations a certificate feeds.
 func serviceKinds(c *config.Certificate) []config.Kind {
 	switch c.Kind {
-	case config.KindPiholeFTL, config.KindLighttpd, config.KindTechnitium, config.KindAdGuard:
+	case config.KindPiholeFTL, config.KindLighttpd, config.KindTechnitium, config.KindAdGuard, config.KindNginx:
 		return []config.Kind{c.Kind}
 	}
 	return c.Services
@@ -94,6 +96,15 @@ func (a *App) serviceBuilder(ctx context.Context, cfg *config.Config) func(c *co
 					RestartOnDeploy: in.NeedsRestartOnDeploy(pfx), Log: logf})
 			case config.KindAdGuard:
 				s := adguard.Service{Services: svcs, Unit: ag().Unit, ServerName: cfg.Identity.Domain, Log: logf}
+				if c.Health != nil {
+					s.Addr = c.Health.Address
+				}
+				out = append(out, s)
+			case config.KindNginx:
+				s := nginx.Service{Runner: a.Runner, Services: svcs, ServerName: cfg.Identity.Domain}
+				if load, err := svcs.Show(ctx, "nginx.service", "LoadState"); err == nil && load == "loaded" {
+					s.Unit = "nginx.service"
+				}
 				if c.Health != nil {
 					s.Addr = c.Health.Address
 				}
