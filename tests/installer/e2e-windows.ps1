@@ -1,0 +1,61 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2024-2026 Luiz Bizzio
+#
+# install.ps1 end to end on a disposable Windows runner (elevated), under
+# Windows PowerShell 5.1 and PowerShell 7, against fixture releases on
+# loopback: success, bad signature, tampered binary, too old, downgrade,
+# installer without keys, PATH entry.
+param([Parameter(Mandatory = $true)][string]$Fix)
+$ErrorActionPreference = 'Stop'
+if ($env:LOCAL_HTTPS_DISPOSABLE_VM -ne '1') { throw 'refusing to run outside a disposable CI VM' }
+$port = 8766
+$url = "http://127.0.0.1:$port"
+$server = Start-Process python -ArgumentList '-m', 'http.server', "$port", '--bind', '127.0.0.1', '--directory', $Fix -PassThru -WindowStyle Hidden
+$exe = Join-Path $env:ProgramFiles 'Local HTTPS\local-https.exe'
+$failed = $false
+
+function Invoke-Installer([string]$Shell, [string]$Script, [string]$Base) {
+    $out = & $Shell -NoProfile -ExecutionPolicy Bypass -File $Script -UpdateOnly -ReleaseBase "$url/$Base" 2>&1 | Out-String
+    return @{ Code = $LASTEXITCODE; Out = $out }
+}
+function Check([bool]$Cond, [string]$What, $Result) {
+    if ($Cond) { Write-Host "ok   $What" }
+    else { Write-Host "FAIL $What`n$($Result.Out)"; $script:failed = $true }
+}
+function Installed { ((& $exe --version) -split ' ')[-1] }
+
+try {
+    for ($i = 0; $i -lt 30; $i++) {
+        try { Invoke-WebRequest -UseBasicParsing "$url/good/manifest.json" | Out-Null; break } catch { Start-Sleep -Milliseconds 500 }
+    }
+    foreach ($shell in @('powershell.exe', 'pwsh')) {
+        Write-Host "=== $shell"
+        if (Test-Path $exe) { Remove-Item -Force $exe }
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'good'
+        Check ($r.Code -eq 0 -and $r.Out -match 'verified with \.NET' -and (Installed) -eq '2.0.0') "$shell installs 2.0.0" $r
+        $hash = (Get-FileHash $exe).Hash
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'badsig'
+        Check ($r.Code -ne 0 -and $r.Out -match 'signature is NOT valid') "$shell refuses a bad signature" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'badbin'
+        Check ($r.Code -ne 0 -and $r.Out -match 'does not match the SHA-256') "$shell refuses a tampered binary" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'old'
+        Check ($r.Code -ne 0 -and $r.Out -match 'older than 2\.0\.0') "$shell refuses a release below the minimum" $r
+        Check ((Get-FileHash $exe).Hash -eq $hash) "$shell refusals leave the binary unchanged" @{ Out = '' }
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'newer'
+        Check ($r.Code -eq 0 -and (Installed) -eq '2.0.1') "$shell upgrades to 2.0.1" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'good'
+        Check ($r.Code -ne 0 -and $r.Out -match 'Downgrades are refused' -and (Installed) -eq '2.0.1') "$shell refuses a downgrade" $r
+        $r = Invoke-Installer $shell "$PSScriptRoot\..\..\install.ps1" 'good'
+        Check ($r.Code -ne 0 -and $r.Out -match 'no trusted release keys') "$shell repository copy without keys installs nothing" $r
+    }
+    $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+    $dir = Split-Path $exe
+    Check ((($path -split ';') | Where-Object { $_ -eq $dir }).Count -eq 1) 'machine PATH contains the install directory exactly once' @{ Out = $path }
+} finally {
+    Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+}
+if ($failed) { exit 1 }
+Write-Host 'PASS: install.ps1'

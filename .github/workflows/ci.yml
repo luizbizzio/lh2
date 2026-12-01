@@ -55,6 +55,15 @@ jobs:
           if grep -rn --include='*.go' -E '(LookPath|Run|Command|CommandContext)\(([^,()]*, *)?"openssl"' . | grep -v '_test.go' ; then
             echo "Non-test code references the openssl binary"; exit 1
           fi
+      - name: Installers (shellcheck, dash, bash, PowerShell parser, v1 updater markers, embedded keys)
+        run: |
+          shellcheck -s sh install.sh
+          shellcheck tests/installer/*.sh tests/integration/*.sh
+          dash -n install.sh
+          bash -n install.sh
+          head -c 2 install.sh | grep -q '^#!' && grep -q '^EXPECTED_SHA256_DEFAULT=' install.sh
+          pwsh -NoProfile -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("install.ps1", [ref]$null, [ref]$e); if ($e) { $e | Out-String; exit 1 }'
+          go run ./tools/releasesign embed -check
 
   test:
     name: Test (${{ matrix.os }})

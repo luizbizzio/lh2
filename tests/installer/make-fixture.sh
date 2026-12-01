@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+#
+# Copyright (c) 2024-2026 Luiz Bizzio
+#
+# Builds throwaway signed fixture releases for the installer and updater
+# end-to-end tests. Everything is signed with a test key generated here,
+# in OUT, and installers trusting only that key are written to OUT. Real
+# release keys are never involved.
+#
+#   make-fixture.sh OUT "linux/amd64 darwin/arm64 windows/amd64"
+#
+# OUT/good       2.0.0, correctly signed
+# OUT/newer      2.0.1, correctly signed
+# OUT/old        1.9.9, correctly signed (below the installers' minimum)
+# OUT/badsig     2.0.0, signed by a different (untrusted) key
+# OUT/badbin     2.0.0, binary modified after signing
+# OUT/helpers    lh-verify builds (pinned in OUT/install.sh)
+# OUT/badhelpers lh-verify builds with one byte appended
+# OUT/install.sh, OUT/install.ps1  installers trusting the test key
+# OUT/test.pub.pem
+set -euo pipefail
+OUT=${1:?output directory}
+PLATFORMS=${2:-linux/amd64}
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+RS=(go run "$REPO/tools/releasesign")
+
+build() { # build VERSION DIR
+  local v=$1 dir=$2 p os arch goarch goarm ext
+  mkdir -p "$dir"
+  for p in $PLATFORMS; do
+    os=${p%/*}; arch=${p#*/}; goarch=$arch; goarm=""; ext=""
+    case "$arch" in armv6) goarch=arm; goarm=6 ;; armv7) goarch=arm; goarm=7 ;; esac
+    [ "$os" = windows ] && ext=.exe
+    (cd "$REPO" && CGO_ENABLED=0 GOOS=$os GOARCH=$goarch GOARM=$goarm go build -trimpath -tags releasetest \
+      -ldflags "-s -w -X github.com/luizbizzio/local-https/internal/buildinfo.Version=$v" \
+      -o "$dir/local-https-$os-$arch$ext" ./cmd/local-https)
+  done
+}
+
+sign() { # sign VERSION DIR KEY
+  (cd "$REPO" && "${RS[@]}" manifest -version "$1" -dir "$2" -date 2026-12-01T00:00:00Z >/dev/null)
+  (cd "$REPO" && "${RS[@]}" sign -test -key "$3" -in "$2/manifest.json" >/dev/null)
+}
+
+(cd "$REPO" && "${RS[@]}" testkey -out "$OUT")
+mkdir -p "$OUT/other"
+(cd "$REPO" && "${RS[@]}" testkey -out "$OUT/other")
+
+build 2.0.0 "$OUT/good" && sign 2.0.0 "$OUT/good" "$OUT/test.key.pem"
+build 2.0.1 "$OUT/newer" && sign 2.0.1 "$OUT/newer" "$OUT/test.key.pem"
+build 1.9.9 "$OUT/old" && sign 1.9.9 "$OUT/old" "$OUT/test.key.pem"
+mkdir -p "$OUT/badsig" "$OUT/badbin"
+cp "$OUT/good"/* "$OUT/badsig/" && sign 2.0.0 "$OUT/badsig" "$OUT/other/test.key.pem"
+cp "$OUT/good"/* "$OUT/badbin/"
+# Overwrite the last byte in place: same size as the manifest says, so only
+# the SHA-256 check can catch it.
+for f in "$OUT/badbin"/local-https-*; do
+  printf 'Z' | dd of="$f" bs=1 seek=$(($(wc -c <"$f") - 1)) conv=notrunc 2>/dev/null
+done
+
+mkdir -p "$OUT/helpers" "$OUT/badhelpers"
+for p in $PLATFORMS; do
+  os=${p%/*}; arch=${p#*/}
+  [ "$os" = windows ] && continue
+  goarch=$arch; goarm=""
+  case "$arch" in armv6) goarch=arm; goarm=6 ;; armv7) goarch=arm; goarm=7 ;; esac
+  (cd "$REPO" && CGO_ENABLED=0 GOOS=$os GOARCH=$goarch GOARM=$goarm go build -trimpath -ldflags "-s -w" -o "$OUT/helpers/lh-verify-$os-$arch" ./cmd/lh-verify)
+  cp "$OUT/helpers/lh-verify-$os-$arch" "$OUT/badhelpers/" && printf 'x' >>"$OUT/badhelpers/lh-verify-$os-$arch"
+done
+
+# Installers that trust only the test key and pin the fixture helpers.
+T=$(mktemp -d)
+mkdir -p "$T/internal/release/keys"
+cp "$OUT/test.pub.pem" "$T/internal/release/keys/test.pem"
+cp "$REPO/install.sh" "$REPO/install.ps1" "$T/"
+(cd "$REPO" && "${RS[@]}" embed -root "$T" >/dev/null)
+(cd "$REPO" && "${RS[@]}" pins -dir "$OUT/helpers" -write "$T/install.sh" >/dev/null)
+cp "$T/install.sh" "$T/install.ps1" "$OUT/"
+cp "$REPO/install.sh" "$OUT/install.nokeys.sh"
+rm -rf "$T"
+echo "fixture ready in $OUT"
