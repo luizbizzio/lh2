@@ -78,6 +78,29 @@ expect_fail "signature is NOT valid (checked with lh-verify)" alpine badsig help
 expect_fail "does not match the SHA-256 in the signed manifest" alpine badbin helpers
 expect_fail "nor a SHA-256 tool" alpine good helpers "rm -f /usr/bin/sha256sum /bin/sha256sum"
 
+step "--update (test build trusting the fixture key)"
+sudo rm -f /usr/local/sbin/local-https
+inst sh good || { cat /tmp/out; fail "reinstall 2.0.0 failed"; }
+upd() {
+  sudo env LOCAL_HTTPS_TEST_RELEASE_KEY="$FIX/test.pub.pem" LOCAL_HTTPS_RELEASE_BASE="$URL/$1" \
+    /usr/local/sbin/local-https --update "${@:2}" </dev/null >/tmp/out 2>&1
+}
+before=$(sha256sum /usr/local/sbin/local-https)
+expect_fail "signature is not valid" upd badsig --yes
+expect_fail "does not match the signed manifest" upd badbin --yes
+expect_fail "needs confirmation" upd newer
+upd old --yes || { cat /tmp/out; fail "an older release must be reported, not installed"; }
+grep -q "up to date" /tmp/out || { cat /tmp/out; fail "an older release must not be offered"; }
+expect_fail "no trusted release keys" sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/newer" /usr/local/sbin/local-https --update --yes
+[ "$(sha256sum /usr/local/sbin/local-https)" = "$before" ] || fail "a refused update changed the binary"
+upd newer --yes || { cat /tmp/out; fail "update to 2.0.1 failed"; }
+cat /tmp/out
+[ "$(installed)" = 2.0.1 ] || fail "2.0.1 not installed by --update"
+[ -f /usr/local/sbin/local-https.bak ] || fail "the previous binary must be kept until the next run"
+upd newer --yes || fail "second --update failed"
+grep -q "up to date" /tmp/out || { cat /tmp/out; fail "expected up to date"; }
+[ ! -e /usr/local/sbin/local-https.bak ] || fail "the backup must be removed by the next healthy run"
+
 step "Full installation (non-interactive, arguments passed to --install)"
 sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/newer" LOCAL_HTTPS_NONINTERACTIVE=1 sh "$FIX/install.sh" --domain test.home.arpa --yes </dev/null >/tmp/out 2>&1 || { cat /tmp/out; fail "full installation failed"; }
 grep -q '"domain": "test.home.arpa"' /etc/local-https/config.json 2>/dev/null || sudo grep -q '"domain": "test.home.arpa"' /etc/local-https/config.json || fail "--install did not run with the arguments"

@@ -31,6 +31,7 @@ import (
 	"github.com/luizbizzio/local-https/internal/renewal"
 	"github.com/luizbizzio/local-https/internal/secret"
 	"github.com/luizbizzio/local-https/internal/state"
+	"github.com/luizbizzio/local-https/internal/updater"
 )
 
 type engineLog struct{ u *ui }
@@ -41,6 +42,13 @@ func (l engineLog) Warn(m string) { l.u.Warn("%s", m) }
 func (a *App) cmdRenew(o *opts) int {
 	if !a.requirePrivileged() {
 		return ExitError
+	}
+	// This binary runs, so an update that left the previous one behind
+	// succeeded: remove the backup (not in tests, which run the test binary).
+	if a.Updater == nil && a.Executable == nil {
+		if exe, err := updater.Exe(); err == nil {
+			updater.Cleanup(exe)
+		}
 	}
 	ctx := context.Background()
 	if j := o.value("--jitter"); j != "" {

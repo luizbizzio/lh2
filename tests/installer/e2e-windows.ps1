@@ -51,6 +51,21 @@ try {
         $r = Invoke-Installer $shell "$PSScriptRoot\..\..\install.ps1" 'good'
         Check ($r.Code -ne 0 -and $r.Out -match 'no trusted release keys') "$shell repository copy without keys installs nothing" $r
     }
+    Write-Host '=== --update (replaces the running executable)'
+    Remove-Item -Force $exe
+    $r = Invoke-Installer 'powershell.exe' "$Fix\install.ps1" 'good'
+    Check ($r.Code -eq 0 -and (Installed) -eq '2.0.0') 'reinstall 2.0.0' $r
+    $env:LOCAL_HTTPS_TEST_RELEASE_KEY = "$Fix\test.pub.pem"
+    $env:LOCAL_HTTPS_RELEASE_BASE = "$url/badsig"
+    $out = & $exe --update --yes 2>&1 | Out-String
+    Check ($LASTEXITCODE -ne 0 -and $out -match 'signature is not valid' -and (Installed) -eq '2.0.0') 'update refuses a bad signature' @{ Out = $out }
+    $env:LOCAL_HTTPS_RELEASE_BASE = "$url/newer"
+    $out = & $exe --update --yes 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and (Installed) -eq '2.0.1' -and (Test-Path "$exe.bak")) 'update to 2.0.1 with the old executable renamed aside' @{ Out = $out }
+    $out = & $exe --update --yes 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $out -match 'up to date' -and -not (Test-Path "$exe.bak")) 'next run reports up to date and removes the backup' @{ Out = $out }
+    Remove-Item Env:LOCAL_HTTPS_TEST_RELEASE_KEY, Env:LOCAL_HTTPS_RELEASE_BASE
+
     $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $dir = Split-Path $exe
     Check ((($path -split ';') | Where-Object { $_ -eq $dir }).Count -eq 1) 'machine PATH contains the install directory exactly once' @{ Out = $path }

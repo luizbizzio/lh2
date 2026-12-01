@@ -72,6 +72,7 @@ func (h *harness) app(stdout, stderr *bytes.Buffer) *App {
 		OutputSpecHook: func(s *keystore.FileSpec) { s.WindowsIncludeCurrentUser = true },
 		UnitDir:        filepath.Join(h.root, "units"),
 		Scheduler:      h.sched,
+		Executable:     func() (string, error) { return filepath.Join(h.root, "local-https"), nil },
 	}
 }
 
@@ -97,7 +98,7 @@ func TestVersionAndHelpCompatibility(t *testing.T) {
 			t.Fatalf("%v must print help and exit 0 like v1 (code %d)", args, code)
 		}
 	}
-	if code, _, errOut := h.run("--update"); code != ExitNotAvailable || !strings.Contains(errOut, "not available in this development build") {
+	if code, _, errOut := h.run("--connect"); code != ExitNotAvailable || !strings.Contains(errOut, "not available in this development build") {
 		t.Fatalf("unavailable commands must say so: %d %q", code, errOut)
 	}
 	if code, _, errOut := h.run("--install", "--domain"); code != ExitUsage || !strings.Contains(errOut, "missing value for --domain") {

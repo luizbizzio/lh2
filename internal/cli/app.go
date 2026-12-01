@@ -25,6 +25,7 @@ import (
 	"github.com/luizbizzio/local-https/internal/execx"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/platform"
+	"github.com/luizbizzio/local-https/internal/updater"
 )
 
 // Exit codes.
@@ -63,6 +64,11 @@ type App struct {
 	UnitDir string
 	// Scheduler replaces the real schedule installation (tests only).
 	Scheduler func(ctx context.Context) (string, error)
+	// Updater replaces the release updater (tests only).
+	Updater func() (*updater.Updater, error)
+	// Executable is set by tests so scheduled-run housekeeping (removing an
+	// update's backup) never touches the test binary.
+	Executable func() (string, error)
 
 	ui *ui
 }
@@ -228,7 +234,8 @@ func (a *App) commands() []command {
 			spec: spec{values: []string{"--listen", "--minutes"}}, run: (*App).cmdSelftestServer},
 		{names: []string{"--doctor", "doctor"}, usage: "[--report] [--json]", help: "Diagnose certificates, keys, permissions, services and schedule (--report masks names for sharing)",
 			spec: spec{flags: []string{"--report"}}, run: (*App).cmdDoctor},
-		{names: []string{"--update", "update"}, help: "Install a newer signed release", phase: "Phase 3"},
+		{names: []string{"--update", "update"}, usage: "[--yes] [--check]", help: "Install a newer signed release (verified; downgrades refused; never automatic)",
+			spec: spec{flags: []string{"--check"}, lenient: true}, run: (*App).cmdUpdate},
 		{names: []string{"--connect", "connect"}, help: "Print a /connect link to transfer the public Root CA", phase: "Phase 4"},
 	}
 }
