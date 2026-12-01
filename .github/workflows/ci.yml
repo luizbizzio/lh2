@@ -176,6 +176,12 @@ jobs:
     name: Website and /connect (Chromium, Firefox, WebKit)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    # The official Playwright image has the browsers and their system
+    # packages (apt on the runner stalled more than once). Pinned by digest;
+    # its version must match tests/browser/package.json.
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      options: --user 1001
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,21 +190,6 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "24"
-      # apt mirrors sometimes stall: time out and retry instead of hanging.
-      - name: Playwright browsers and their system packages
-        timeout-minutes: 15
-        working-directory: tests/browser
-        run: |
-          echo 'Acquire::http::Timeout "30"; Acquire::https::Timeout "30"; Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
-          npm ci --no-audit --no-fund
-          for try in 1 2 3; do
-            timeout 420 npx playwright install --with-deps chromium firefox webkit >/dev/null && exit 0
-            echo "attempt $try did not finish"
-          done
-          exit 1
       - run: bash tests/browser/connect.sh "$PWD"
         timeout-minutes: 20
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

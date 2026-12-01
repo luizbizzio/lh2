@@ -26,7 +26,7 @@ go build -trimpath -o "$WORK/sitepreview" ./tools/sitepreview
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
 for _ in $(seq 50); do
-  curl -fsS -o /dev/null http://127.0.0.1:8090/connect/ && break
+  (exec 3<>/dev/tcp/127.0.0.1/8090) 2>/dev/null && break
   sleep 0.2
 done
 
