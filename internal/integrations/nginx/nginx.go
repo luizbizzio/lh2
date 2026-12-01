@@ -48,6 +48,20 @@ type Info struct {
 	Snippet string
 	// Included reports whether the loaded configuration includes it.
 	Included bool
+	// Checked reports whether "nginx -T" ran, so Included is known.
+	Checked bool
+}
+
+// MayInclude reports whether the snippet exists and Nginx may use it: it
+// is included, or "nginx -T" could not run to rule that out.
+func (in Info) MayInclude() bool {
+	if in.Snippet == "" {
+		return false
+	}
+	if _, err := os.Stat(in.Snippet); err != nil {
+		return false
+	}
+	return in.Included || !in.Checked
 }
 
 // Detect finds Nginx and whether its configuration includes the snippet.
@@ -70,7 +84,7 @@ func Detect(ctx context.Context, r execx.Runner, s platform.Services, confDir st
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		if res, err := r.Run(ctx, "nginx", "-T"); err == nil {
-			in.Included = Includes(res.Stdout)
+			in.Included, in.Checked = Includes(res.Stdout), true
 		}
 	}
 	return in

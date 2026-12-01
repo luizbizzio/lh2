@@ -86,6 +86,10 @@ func (a *App) adguardCredentials() (string, secret.Value, error) {
 // Home refuses, its previous TLS settings are put back.
 func (a *App) configureAdGuardAPI(ctx context.Context, cfg *config.Config, id string) int {
 	ag := adguard.Detect(ctx, platform.Services{Runner: a.Runner})
+	if ag.ConfigErr != nil {
+		a.ui.Error("AdGuard Home: %v", ag.ConfigErr)
+		return ExitError
+	}
 	base := firstNonEmpty(a.Getenv("LOCAL_HTTPS_ADGUARD_URL"), ag.APIURL)
 	if base == "" {
 		a.ui.Error("AdGuard Home's web interface is not bound to a loopback address; set LOCAL_HTTPS_ADGUARD_URL (for example http://127.0.0.1:3000)")

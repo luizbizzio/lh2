@@ -28,6 +28,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"regexp"
@@ -57,7 +59,9 @@ type Info struct {
 	Snap    bool
 	// ConfigFile is the AdGuardHome.yaml in use.
 	ConfigFile string
-	Unit       string
+	// ConfigErr is set when that file could not be read completely.
+	ConfigErr error
+	Unit      string
 	// APIURL is the plain-HTTP web interface on loopback.
 	APIURL string
 	// Settings read from the YAML (read-only; changes go through the API).
@@ -80,30 +84,67 @@ func (in Info) HealthAddr() string {
 // it needs from AdGuardHome.yaml. It changes nothing.
 func Detect(ctx context.Context, s platform.Services) Info {
 	var in Info
-	for _, f := range ConfigCandidates {
-		if b, err := keystore.ReadFileSafe(f, 1<<20); err == nil {
-			in.ConfigFile = f
-			in.apply(ParseYAML(b))
-			break
-		}
-	}
-	if in.ConfigFile == "" {
-		if _, err := os.Stat(SnapConfig); err == nil {
-			in.Present, in.Snap, in.ConfigFile = true, true, SnapConfig
-			return in
-		}
-	}
+	candidates := ConfigCandidates
 	for _, u := range unitCandidates {
 		if load, err := s.Show(ctx, u, "LoadState"); err != nil || load != "loaded" {
 			continue
 		}
 		if ex, _ := s.Show(ctx, u, "ExecStart"); execRE.MatchString(ex) {
 			in.Unit = u
+			// A service started with -c reads its configuration there.
+			if c := ConfigFromExec(ex); c != "" {
+				candidates = []string{c}
+			}
 			break
 		}
 	}
+	for _, f := range candidates {
+		b, err := keystore.ReadFileSafe(f, maxConfig)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		in.ConfigFile = f
+		if err == nil {
+			var st Settings
+			st, err = ParseYAML(b)
+			in.apply(st)
+		}
+		in.ConfigErr = err
+		break
+	}
+	if in.ConfigFile == "" && in.Unit == "" {
+		if _, err := os.Stat(SnapConfig); err == nil {
+			in.Present, in.Snap, in.ConfigFile = true, true, SnapConfig
+			return in
+		}
+	}
+	if in.ConfigFile == "" && in.Unit != "" {
+		in.APIURL = apiURL("") // AdGuard Home's default web address
+	}
 	in.Present = in.ConfigFile != "" || in.Unit != ""
 	return in
+}
+
+// maxConfig bounds AdGuardHome.yaml (large client and rule lists included).
+const maxConfig = 16 << 20
+
+// ConfigFromExec returns the -c/--config path of a systemd ExecStart value
+// ("{ path=... ; argv[]=/opt/AdGuardHome/AdGuardHome -s run -c FILE ; ... }"
+// or a plain command line), or "".
+func ConfigFromExec(exec string) string {
+	if _, rest, ok := strings.Cut(exec, "argv[]="); ok {
+		exec, _, _ = strings.Cut(rest, " ;")
+	}
+	f := strings.Fields(exec)
+	for i, a := range f {
+		switch {
+		case (a == "-c" || a == "--config") && i+1 < len(f):
+			return f[i+1]
+		case strings.HasPrefix(a, "--config="):
+			return strings.TrimPrefix(a, "--config=")
+		}
+	}
+	return ""
 }
 
 // Settings are the few AdGuardHome.yaml values local-https reads.
@@ -148,12 +189,13 @@ func apiURL(addr string) string {
 // ParseYAML reads http.address and the tls settings from AdGuardHome.yaml.
 // It understands only the plain "key: value" block layout AdGuard Home
 // writes, ignores everything else, and is bounded by the caller's read
-// limit. It is used for detection only: changes go through the API.
-func ParseYAML(b []byte) Settings {
+// limit. It is used for detection only: changes go through the API. A file
+// it cannot read to the end is an error, never a partial result.
+func ParseYAML(b []byte) (Settings, error) {
 	var s Settings
 	section := ""
 	sc := bufio.NewScanner(bytes.NewReader(b))
-	sc.Buffer(make([]byte, 64*1024), 64*1024)
+	sc.Buffer(make([]byte, 64*1024), maxConfig)
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.TrimSpace(line) == "" || strings.HasPrefix(strings.TrimSpace(line), "#") {
@@ -187,7 +229,10 @@ func ParseYAML(b []byte) Settings {
 			s.ServerName = val
 		}
 	}
-	return s
+	if err := sc.Err(); err != nil {
+		return Settings{}, fmt.Errorf("read AdGuardHome.yaml: %w", err)
+	}
+	return s, nil
 }
 
 func unquote(v string) string {
@@ -197,13 +242,18 @@ func unquote(v string) string {
 	return v
 }
 
-// PortInUse reports whether something accepts connections on the loopback
-// port (used before asking AdGuard Home to listen on it).
+// PortInUse reports whether a TCP port is taken on any address (used
+// before asking AdGuard Home, which listens on all addresses, to use it).
 func PortInUse(port int) bool {
-	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
-	if err != nil {
-		return false
+	p := strconv.Itoa(port)
+	if c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", p), time.Second); err == nil {
+		c.Close()
+		return true
 	}
-	c.Close()
-	return true
+	l, err := net.Listen("tcp", ":"+p)
+	if err != nil {
+		return true // bound on a specific address, or not allowed: do not use it
+	}
+	l.Close()
+	return false
 }

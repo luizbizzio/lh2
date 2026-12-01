@@ -47,8 +47,9 @@ configuration is fixed.
 ## Removing
 
 `local-https --uninstall --purge-certs` refuses to run while the Nginx
-configuration still includes the snippet, because Nginx would fail to start
-once the certificate files are gone. Remove the include lines, reload Nginx,
+configuration still includes the snippet, or while that cannot be checked
+because `nginx -T` does not run, since Nginx would fail to start once the
+certificate files are gone. Remove the include lines, reload Nginx,
 and run it again. It then deletes the snippet as well.
 
 ## Migrated v1 installations

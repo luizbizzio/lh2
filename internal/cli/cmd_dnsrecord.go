@@ -9,11 +9,14 @@ package cli
 import (
 	"context"
 	"errors"
-	"net"
+	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/luizbizzio/local-https/internal/deploy"
+	"github.com/luizbizzio/local-https/internal/discovery"
 	"github.com/luizbizzio/local-https/internal/integrations/pihole"
 	"github.com/luizbizzio/local-https/internal/pki"
 )
@@ -36,7 +39,7 @@ func (a *App) cmdDNSRecord(o *opts) int {
 		a.ui.Error("--name: %v", err)
 		return ExitError
 	}
-	ip, err := a.recordAddress(o.value("--ip"))
+	ip, err := a.recordAddress(o.value("--ip"), in.cfg.Network.TrustedPrefixes)
 	if err != nil {
 		a.ui.Error("%v", err)
 		return ExitUsage
@@ -77,8 +80,11 @@ func (a *App) cmdDNSRecord(o *opts) int {
 	return ExitOK
 }
 
-// recordAddress returns --ip, or this host's first private IPv4 address.
-func (a *App) recordAddress(flag string) (netip.Addr, error) {
+// recordAddress returns --ip, or this host's single private IPv4 address
+// on a real interface (container and VM bridges are skipped), preferring
+// the trusted prefixes. With several candidates it asks for --ip rather
+// than guessing which one the other devices reach.
+func (a *App) recordAddress(flag string, trusted []string) (netip.Addr, error) {
 	if flag != "" {
 		ip, err := netip.ParseAddr(flag)
 		if err != nil || ip.Zone() != "" || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
@@ -86,31 +92,51 @@ func (a *App) recordAddress(flag string) (netip.Addr, error) {
 		}
 		return ip.Unmap(), nil
 	}
-	addrs, err := a.Addresses()
+	addrs, err := a.addresses()
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	for _, ad := range addrs {
-		if ip := ad.IP.Unmap(); ip.Is4() && ip.IsPrivate() {
-			return ip, nil
+	var prefixes []netip.Prefix
+	for _, t := range trusted {
+		if p, err := netip.ParsePrefix(t); err == nil {
+			prefixes = append(prefixes, p)
 		}
 	}
-	return netip.Addr{}, errors.New("no private IPv4 address found on this host; give one with --ip")
+	var all, inTrusted []netip.Addr
+	for _, ad := range addrs {
+		ip := ad.IP.Unmap()
+		if !ip.Is4() || !ip.IsPrivate() || discovery.IsVirtualInterface(ad.Iface) || slices.Contains(all, ip) {
+			continue
+		}
+		all = append(all, ip)
+		if slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(ip) }) {
+			inTrusted = append(inTrusted, ip)
+		}
+	}
+	cands := inTrusted
+	if len(cands) == 0 {
+		cands = all
+	}
+	switch len(cands) {
+	case 0:
+		return netip.Addr{}, errors.New("no private IPv4 address found on this host; give one with --ip")
+	case 1:
+		return cands[0], nil
+	}
+	var s []string
+	for _, c := range cands {
+		s = append(s, c.String())
+	}
+	return netip.Addr{}, fmt.Errorf("this host has several addresses (%s); choose the one your devices use with --ip", strings.Join(s, ", "))
 }
 
-// resolvesTo asks the DNS server at addr for name until it answers with ip
-// or timeout passes.
+// resolvesTo asks the DNS server at addr itself (no hosts file) for name
+// until it answers with ip or timeout passes.
 func resolvesTo(ctx context.Context, addr, name string, ip netip.Addr, timeout time.Duration) bool {
-	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		d := net.Dialer{Timeout: 2 * time.Second}
-		return d.DialContext(ctx, network, addr)
-	}}
 	deadline := time.Now().Add(timeout)
 	for {
-		qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		got, err := r.LookupNetIP(qctx, "ip", name)
-		cancel()
-		if err == nil && slices.ContainsFunc(got, func(g netip.Addr) bool { return g.Unmap() == ip }) {
+		got, err := deploy.LookupA(ctx, addr, name)
+		if err == nil && slices.Contains(got, ip) {
 			return true
 		}
 		if time.Now().After(deadline) {

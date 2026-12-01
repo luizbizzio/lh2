@@ -72,8 +72,12 @@ func (a *App) cmdUninstall(o *opts) int {
 	if purge && runtime.GOOS == "linux" {
 		// Deleting the files an included snippet points at would make the
 		// next Nginx reload or start fail.
-		if ng := nginx.Detect(ctx, a.Runner, platform.Services{Runner: a.Runner}, nginxConfDir); ng.Included {
-			u.Error("Nginx includes %s, which points at certificates --purge-certs would delete; Nginx would then fail to start. Remove the include lines, reload Nginx, and run the uninstall again. Nothing was changed.", ng.Snippet)
+		if ng := nginx.Detect(ctx, a.Runner, platform.Services{Runner: a.Runner}, nginxConfDir); ng.MayInclude() {
+			why := "Nginx includes"
+			if !ng.Included {
+				why = "\"nginx -T\" could not run to check whether Nginx includes"
+			}
+			u.Error("%s %s, which points at certificates --purge-certs would delete; Nginx would then fail to start. Remove the include lines (or, if nothing includes it, delete the snippet), reload Nginx, and run the uninstall again. Nothing was changed.", why, ng.Snippet)
 			return ExitError
 		}
 	}

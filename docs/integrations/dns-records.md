@@ -6,9 +6,13 @@ for. `local-https --doctor` warns when the configured name does not resolve.
 ## Pi-hole 6
 
 ```sh
-sudo local-https --dns-record                    # this host's name -> its first private IPv4
+sudo local-https --dns-record                    # this host's name -> its private IPv4
 sudo local-https --dns-record --name nas.home.arpa --ip 192.168.1.20
 ```
+
+Without `--ip`, the address is this host's private IPv4 address on a real
+interface (Docker, VM and other bridges are skipped), preferring the trusted
+prefixes. If there are several, it lists them and asks for `--ip`.
 
 The command is never run automatically. It:
 
@@ -22,7 +26,8 @@ The command is never run automatically. It:
   interface if it is wrong), or when Pi-hole's current records cannot be read
   unambiguously;
 - does not restart Pi-hole (FTL applies `dns.hosts` without a restart), and
-  then checks that Pi-hole answers the name with the address.
+  then asks Pi-hole itself (not the hosts file) whether it answers the name
+  with the address.
 
 `--dry-run` shows the record without adding it.
 

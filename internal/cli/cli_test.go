@@ -351,3 +351,33 @@ func TestDNSRecordWithoutPihole(t *testing.T) {
 		t.Fatal("--dns-record needs root")
 	}
 }
+
+func TestRecordAddress(t *testing.T) {
+	h := newHarness(t)
+	a := h.app(&bytes.Buffer{}, &bytes.Buffer{})
+	trusted := config.DefaultTrustedPrefixes
+	set := func(addrs ...discovery.Addr) {
+		a.Addresses = func() ([]discovery.Addr, error) { return addrs, nil }
+	}
+	eth := discovery.Addr{IP: netip.MustParseAddr("192.168.1.10"), Iface: "eth0"}
+	set(discovery.Addr{IP: netip.MustParseAddr("172.17.0.1"), Iface: "docker0"}, discovery.Addr{IP: netip.MustParseAddr("192.168.122.1"), Iface: "virbr0"}, eth)
+	if ip, err := a.recordAddress("", trusted); err != nil || ip != eth.IP {
+		t.Fatalf("bridges must be skipped: %v %v", ip, err)
+	}
+	set(eth, discovery.Addr{IP: netip.MustParseAddr("10.0.0.5"), Iface: "wlan0"})
+	if _, err := a.recordAddress("", trusted); err == nil || !strings.Contains(err.Error(), "--ip") {
+		t.Fatalf("two real addresses must not be guessed: %v", err)
+	}
+	if ip, err := a.recordAddress("10.0.0.5", trusted); err != nil || ip.String() != "10.0.0.5" {
+		t.Fatalf("--ip: %v %v", ip, err)
+	}
+	set(discovery.Addr{IP: netip.MustParseAddr("100.101.102.103"), Iface: "tailscale0"})
+	if _, err := a.recordAddress("", trusted); err == nil {
+		t.Fatal("no private address: --ip must be asked for")
+	}
+	// Without the test hook the real interfaces are read (no nil call).
+	a.Addresses = nil
+	if _, err := a.addresses(); err != nil {
+		t.Logf("interfaces unavailable here: %v", err)
+	}
+}

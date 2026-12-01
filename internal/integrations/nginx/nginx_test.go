@@ -105,3 +105,25 @@ func TestServiceTestsBeforeReload(t *testing.T) {
 		t.Fatalf("restore after apply reloads with the restored files: %v %v", err, r.calls)
 	}
 }
+
+func TestMayInclude(t *testing.T) {
+	p := filepath.Join(t.TempDir(), SnippetName)
+	if (Info{Snippet: p}).MayInclude() {
+		t.Fatal("no snippet file: nothing can include it")
+	}
+	if err := os.WriteFile(p, []byte(Marker+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		in   Info
+		want bool
+	}{
+		{Info{Snippet: p, Checked: true}, false},
+		{Info{Snippet: p, Checked: true, Included: true}, true},
+		{Info{Snippet: p}, true}, // nginx -T did not run: cannot rule it out
+	} {
+		if got := c.in.MayInclude(); got != c.want {
+			t.Errorf("%+v: %v, want %v", c.in, got, c.want)
+		}
+	}
+}

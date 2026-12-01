@@ -32,8 +32,12 @@ type Service struct {
 	Log            func(string)
 }
 
-func (s Service) Name() string                                        { return "AdGuard Home" }
-func (s Service) Disruptive() bool                                    { return false }
+func (s Service) Name() string { return "AdGuard Home" }
+
+// Disruptive is true when a fallback restart is possible: AdGuard Home
+// normally reloads the files itself, but a restart interrupts DNS, so the
+// renewal waits for the restart window like other DNS servers.
+func (s Service) Disruptive() bool                                    { return s.Unit != "" }
 func (s Service) Drift(context.Context) (bool, error)                 { return false, nil }
 func (s Service) Snapshot(context.Context) (map[string]string, error) { return nil, nil }
 

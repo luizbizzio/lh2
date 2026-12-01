@@ -7,8 +7,9 @@ renewed.
 ## What is supported
 
 - A native AdGuard Home installed with its official install script or release
-  archive: `/opt/AdGuardHome/AdGuardHome.yaml` and the `AdGuardHome` systemd
-  service.
+  archive: the `AdGuardHome` systemd service, with its configuration in
+  `/opt/AdGuardHome/AdGuardHome.yaml` or wherever the service's `-c` option
+  points.
 - New Local HTTPS installations (strict mode). Migrated v1 installations first
   move to the new hierarchy (`local-https --new-hierarchy`).
 - Not configured automatically: the snap package (its confinement cannot read
@@ -64,7 +65,9 @@ the key before the certificate (AdGuard Home reloads when the certificate
 changes and reads both then) and checks that the new certificate is served. If
 it is not served within 30 seconds, for example on an older AdGuard Home,
 Local HTTPS restarts the service once. A restart briefly interrupts DNS, and
-the measured interruption is printed.
+the measured interruption is printed. Because of that possible restart,
+scheduled AdGuard Home renewals wait for the restart window (02:00-05:00 by
+default) unless the certificate is close to expiry, like other DNS servers.
 
 ## Removing
 

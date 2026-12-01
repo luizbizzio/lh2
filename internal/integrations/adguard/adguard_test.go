@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,7 +47,10 @@ schema_version: 29
 `
 
 func TestParseYAML(t *testing.T) {
-	s := ParseYAML([]byte(sampleYAML))
+	s, err := ParseYAML([]byte(sampleYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := Settings{HTTPAddress: "0.0.0.0:3000", TLSEnabled: true, HTTPSPort: 8443, ServerName: "dns.home.lan",
 		CertPath: "/etc/local-https/deploy/adguard/fullchain.pem", KeyPath: "/etc/local-https/deploy/adguard/key.pem"}
 	if s != want {
@@ -54,7 +58,7 @@ func TestParseYAML(t *testing.T) {
 	}
 	// Nested keys with the same name ("port" under dns, "enabled" under
 	// pprof) must not be taken for the ones we read.
-	nested := ParseYAML([]byte("http:\n  pprof:\n    enabled: true\ntls:\n  ports:\n    port_https: 1\n"))
+	nested, _ := ParseYAML([]byte("http:\n  pprof:\n    enabled: true\ntls:\n  ports:\n    port_https: 1\n"))
 	if nested.TLSEnabled || nested.HTTPSPort != 0 {
 		t.Fatalf("nested keys leaked: %+v", nested)
 	}
@@ -66,6 +70,37 @@ func TestParseYAML(t *testing.T) {
 	in.apply(s)
 	if in.HealthAddr() != "127.0.0.1:8443" || in.APIURL != "http://127.0.0.1:3000" {
 		t.Fatalf("from the sample: %+v", in)
+	}
+}
+
+func TestParseYAMLRefusesPartialReads(t *testing.T) {
+	long := "http:\n  address: 0.0.0.0:3000\nnote: " + strings.Repeat("x", maxConfig+1) + "\ntls:\n  enabled: true\n"
+	if _, err := ParseYAML([]byte(long)); err == nil {
+		t.Fatal("a line the scanner cannot read must be an error, not a partial result")
+	}
+}
+
+func TestConfigFromExec(t *testing.T) {
+	for exec, want := range map[string]string{
+		"{ path=/opt/AdGuardHome/AdGuardHome ; argv[]=/opt/AdGuardHome/AdGuardHome -s run ; ignore_errors=no ; start_time=[n/a] }":                   "",
+		"{ path=/opt/AdGuardHome/AdGuardHome ; argv[]=/opt/AdGuardHome/AdGuardHome -s run -c /etc/adguardhome/AdGuardHome.yaml ; ignore_errors=no }": "/etc/adguardhome/AdGuardHome.yaml",
+		"/usr/bin/AdGuardHome --config=/srv/agh.yaml -w /srv":                                                                                        "/srv/agh.yaml",
+		"/usr/bin/AdGuardHome --config /srv/agh.yaml":                                                                                                "/srv/agh.yaml",
+	} {
+		if got := ConfigFromExec(exec); got != want {
+			t.Errorf("ConfigFromExec(%q) = %q, want %q", exec, got, want)
+		}
+	}
+}
+
+func TestPortInUse(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer l.Close()
+	if !PortInUse(l.Addr().(*net.TCPAddr).Port) {
+		t.Fatal("a listening port must be reported in use")
 	}
 }
 

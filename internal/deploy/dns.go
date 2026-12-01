@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -123,4 +124,88 @@ func (m *OutageMeter) Probe(ctx context.Context) {
 		m.down = time.Time{}
 	}
 	m.lastOK, m.Up = now, true
+}
+
+// LookupA asks the DNS server at addr (only that server: no hosts file, no
+// system resolver) for the IPv4 addresses of name.
+func LookupA(ctx context.Context, addr, name string) ([]netip.Addr, error) {
+	var idb [2]byte
+	if _, err := rand.Read(idb[:]); err != nil {
+		return nil, err
+	}
+	q, err := buildQuery(binary.BigEndian.Uint16(idb[:]), name)
+	if err != nil {
+		return nil, err
+	}
+	d := net.Dialer{Timeout: 2 * time.Second}
+	conn, err := d.DialContext(ctx, "udp", addr)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := conn.Write(q); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 1500)
+	for {
+		n, err := conn.Read(buf)
+		if err != nil {
+			return nil, err
+		}
+		if n >= 12 && buf[0] == idb[0] && buf[1] == idb[1] && buf[2]&0x80 != 0 {
+			return parseAnswersA(buf[:n])
+		}
+	}
+}
+
+// parseAnswersA returns the A records in a DNS response. It is bounded by
+// the message and refuses malformed data instead of guessing.
+func parseAnswersA(m []byte) ([]netip.Addr, error) {
+	errBad := errors.New("malformed DNS response")
+	if len(m) < 12 {
+		return nil, errBad
+	}
+	qd, an := int(binary.BigEndian.Uint16(m[4:])), int(binary.BigEndian.Uint16(m[6:]))
+	off := 12
+	skipName := func() bool {
+		for steps := 0; off < len(m) && steps < 128; steps++ {
+			l := int(m[off])
+			switch {
+			case l == 0:
+				off++
+				return true
+			case l&0xC0 == 0xC0:
+				off += 2
+				return off <= len(m)
+			case l > 63:
+				return false
+			}
+			off += 1 + l
+		}
+		return false
+	}
+	for i := 0; i < qd; i++ {
+		if !skipName() || off+4 > len(m) {
+			return nil, errBad
+		}
+		off += 4
+	}
+	var out []netip.Addr
+	for i := 0; i < an; i++ {
+		if !skipName() || off+10 > len(m) {
+			return nil, errBad
+		}
+		typ, class := binary.BigEndian.Uint16(m[off:]), binary.BigEndian.Uint16(m[off+2:])
+		rdlen := int(binary.BigEndian.Uint16(m[off+8:]))
+		off += 10
+		if off+rdlen > len(m) {
+			return nil, errBad
+		}
+		if typ == 1 && class == 1 && rdlen == 4 {
+			out = append(out, netip.AddrFrom4([4]byte(m[off:off+4])))
+		}
+		off += rdlen
+	}
+	return out, nil
 }

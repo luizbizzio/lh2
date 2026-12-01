@@ -107,6 +107,11 @@ if sudo local-https --dns-record --name nas.home.arpa --ip 192.168.77.11 --yes >
 fi
 [ "$(dig +short @127.0.0.1 nas.home.arpa A)" = "192.168.77.10" ] || fail "the user's record was changed"
 sudo pihole-FTL --config dns.hosts
+# Without --ip: the runner's real address, never the docker0 bridge.
+sudo local-https --dns-record --name auto.home.arpa --dry-run > /tmp/dns3.txt 2>&1 || true
+cat /tmp/dns3.txt
+if grep -q "172\.17\." /tmp/dns3.txt; then fail "a Docker bridge address was chosen"; fi
+grep -qE "auto.home.arpa -> |several addresses" /tmp/dns3.txt || fail "no address chosen and no explanation"
 
 step "Purge reverts FTL to its own certificate"
 sudo local-https --uninstall --yes --purge-certs
