@@ -90,18 +90,23 @@ jobs:
           pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); [System.Environment]::Version.ToString()'
           LOCAL_HTTPS_TEST_OPENSSL=1 LOCAL_HTTPS_TEST_NSS=1 LOCAL_HTTPS_TEST_DOTNET=1 \
             go test -count=1 -v -run 'OpenSSL|NSS|DotNet' ./internal/pki/
+          # Same relying parties (and Go) with non-critical name constraints.
+          LOCAL_HTTPS_TEST_NC_NONCRITICAL=1 LOCAL_HTTPS_TEST_OPENSSL=1 LOCAL_HTTPS_TEST_NSS=1 LOCAL_HTTPS_TEST_DOTNET=1 \
+            go test -count=1 -v ./internal/pki/
       - name: Relying-party tests (Windows chain engine via .NET)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString(); [System.Environment]::Version.ToString()'
           LOCAL_HTTPS_TEST_DOTNET=1 go test -count=1 -v -run 'DotNet' ./internal/pki/
+          LOCAL_HTTPS_TEST_NC_NONCRITICAL=1 LOCAL_HTTPS_TEST_DOTNET=1 go test -count=1 -v -run 'DotNet' ./internal/pki/
       - name: Relying-party tests (macOS Security framework)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           sw_vers
           LOCAL_HTTPS_TEST_MACOS_SECURITY=1 go test -count=1 -v -run 'MacOSSecurity' ./internal/pki/
+          LOCAL_HTTPS_TEST_NC_NONCRITICAL=1 LOCAL_HTTPS_TEST_MACOS_SECURITY=1 go test -count=1 -v -run 'MacOSSecurity' ./internal/pki/
 
   cross-compile:
     name: Cross-compile

@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"os"
 	"testing"
 	"time"
 )
@@ -41,6 +42,11 @@ func newHierarchy(t *testing.T, scope Scope) *hierarchy {
 	return newHierarchyAt(t, scope, testNow)
 }
 
+// testNonCriticalNC runs every test, including the relying-party tests,
+// with the name constraints marked non-critical
+// (LOCAL_HTTPS_TEST_NC_NONCRITICAL=1; CI runs both variants).
+var testNonCriticalNC = os.Getenv("LOCAL_HTTPS_TEST_NC_NONCRITICAL") == "1"
+
 func newHierarchyAt(t *testing.T, scope Scope, testNow time.Time) *hierarchy {
 	t.Helper()
 	h := &hierarchy{scope: scope}
@@ -57,6 +63,7 @@ func newHierarchyAt(t *testing.T, scope Scope, testNow time.Time) *hierarchy {
 	}
 	h.inter, err = CreateIntermediate(h.root, h.rootKey, h.interKey.Public(), IntermediateParams{
 		CommonName: "Local HTTPS Intermediate CA (test)", Now: testNow, Validity: DefaultIntermediateValidity, Scope: scope,
+		NonCriticalConstraints: testNonCriticalNC,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -87,8 +94,8 @@ func TestHierarchyProfile(t *testing.T) {
 	if len(r.PermittedDNSDomains) != 0 {
 		t.Fatal("the root must not carry name constraints")
 	}
-	if !i.IsCA || i.MaxPathLen != 0 || !i.MaxPathLenZero || !i.PermittedDNSDomainsCritical {
-		t.Fatal("intermediate must be pathlen:0 with critical name constraints")
+	if !i.IsCA || i.MaxPathLen != 0 || !i.MaxPathLenZero || i.PermittedDNSDomainsCritical == testNonCriticalNC {
+		t.Fatal("intermediate must be pathlen:0 with name constraints of the requested criticality")
 	}
 	if len(i.ExtKeyUsage) != 1 || i.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth {
 		t.Fatal("intermediate must be limited to serverAuth")

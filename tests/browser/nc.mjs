@@ -52,10 +52,14 @@ for (const c of cases) {
   if (c.localIP && skipLocalIP) continue;
   let outcome, detail = '';
   // A navigation that fails without a certificate error (WebKit sometimes
-  // reports "Operation was cancelled") is retried; only certificate errors
-  // count as rejections.
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const page = await context.newPage();
+  // reports "Operation was cancelled") is retried in a fresh context; the
+  // request-failure text, where WebKit reports the TLS error, is checked
+  // too. Only certificate errors count as rejections.
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const ctx = attempt === 1 || profile ? context : await browser.newContext();
+    const page = await ctx.newPage();
+    let failText = '';
+    page.on('requestfailed', (r) => { if (r.url() === c.url) failText = r.failure()?.errorText ?? ''; });
     try {
       const resp = await page.goto(c.url, { timeout: 20000 });
       const body = await page.textContent('body');
@@ -63,13 +67,16 @@ for (const c of cases) {
       detail = 'HTTP ' + resp?.status() + ' ' + body;
     } catch (e) {
       detail = String(e.message).split('\n')[0];
+      if (failText && !detail.includes(failText)) detail += ' [request failed: ' + failText + ']';
       // Anything other than a certificate error (connection refused, DNS
       // failure, timeout) means the setup is broken and must not be
       // mistaken for enforcement.
       outcome = /CERT|SEC_ERROR|SSL_ERROR|MOZILLA_PKIX|certificate/i.test(detail) ? 'reject' : 'error';
     }
     await page.close();
+    if (ctx !== context) await ctx.close();
     if (outcome !== 'error') break;
+    await new Promise((r) => setTimeout(r, 1000));
   }
   const ok = outcome === c.expect;
   failed ||= !ok;
