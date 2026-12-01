@@ -22,6 +22,12 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO"
 
 [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] || { echo "invalid version $VERSION" >&2; exit 2; }
+# 1.x installations learn about a stable release from local-https.sh's
+# VERSION line (local-https --update in 1.x), so it must match.
+if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  shim=$(awk -F'"' '/^[[:space:]]*VERSION="[0-9]+\.[0-9]+\.[0-9]+"/ { print $2; exit }' "$(dirname "$0")/../../local-https.sh")
+  [ "$shim" = "$VERSION" ] || { echo "local-https.sh says VERSION=\"$shim\"; set it to $VERSION for 1.x updaters" >&2; exit 2; }
+fi
 want_go=$(sed -n 's/^toolchain go//p' go.mod)
 have_go=$(go env GOVERSION | sed 's/^go//')
 [ "$want_go" = "$have_go" ] || { echo "Go $want_go is required for a reproducible build (have $have_go)" >&2; exit 2; }

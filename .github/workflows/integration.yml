@@ -207,6 +207,18 @@ jobs:
           sudo cat /etc/local-https/config.json /var/lib/local-https/state.json || true
           sudo journalctl -u lighttpd -u local-https-renew.service --no-pager -n 80 || true
 
+  migration-v1-update:
+    name: v1.1.2's own --update installs a signed 2.0.0
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: bash tests/integration/migration-v1-update.sh
+
   migration-v1:
     name: Real v1.1.2 to 2.0 migration (Pi-hole 6)
     runs-on: ubuntu-24.04

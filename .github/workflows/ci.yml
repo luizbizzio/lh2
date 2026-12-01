@@ -65,6 +65,7 @@ jobs:
       - name: Installers (shellcheck, dash, bash, PowerShell parser, v1 updater markers, embedded keys)
         run: |
           shellcheck -s sh install.sh
+          shellcheck local-https.sh
           # Test scripts redirect the output of sudo commands as the runner
           # user on purpose (SC2024).
           shellcheck -x -P SCRIPTDIR -e SC2024 tests/installer/*.sh tests/integration/*.sh tests/browser/*.sh tools/release/*.sh tools/site/*.sh
