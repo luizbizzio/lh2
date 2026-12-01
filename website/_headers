@@ -1,0 +1,16 @@
+# Security headers (Cloudflare Pages format; tools/sitepreview applies the
+# same rules locally). CSP is defence in depth only: it does not prevent
+# transmission to this origin, by navigation or by downloads. /connect
+# itself never sends certificate data anywhere (ADR 0008, tested).
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+/connect/*
+  Cache-Control: no-store
+/connect/connect.wasm
+  Content-Type: application/wasm

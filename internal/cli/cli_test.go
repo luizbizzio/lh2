@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/connect"
 	"github.com/luizbizzio/local-https/internal/discovery"
 	"github.com/luizbizzio/local-https/internal/execx"
 	"github.com/luizbizzio/local-https/internal/formats"
@@ -103,9 +104,6 @@ func TestVersionAndHelpCompatibility(t *testing.T) {
 			t.Fatalf("%v must print help and exit 0 like v1 (code %d)", args, code)
 		}
 	}
-	if code, _, errOut := h.run("--connect"); code != ExitNotAvailable || !strings.Contains(errOut, "not available in this development build") {
-		t.Fatalf("unavailable commands must say so: %d %q", code, errOut)
-	}
 	if code, _, errOut := h.run("--install", "--domain"); code != ExitUsage || !strings.Contains(errOut, "missing value for --domain") {
 		t.Fatalf("missing --domain value: %d %q", code, errOut)
 	}
@@ -185,6 +183,38 @@ func TestEndToEndStandard(t *testing.T) {
 	if strings.TrimSpace(fp) != pki.FingerprintColon(root) {
 		t.Fatalf("fingerprint %q does not match --print-ca", fp)
 	}
+
+	// --connect: the link carries exactly this root; the fingerprint is
+	// printed separately and is not in the link.
+	code, out, errOut = h.run("--connect")
+	var link string
+	for _, f := range strings.Fields(out) {
+		if strings.HasPrefix(f, "https://local-https.luizbizzio.com/connect/#v=1&ca=") {
+			link = f
+		}
+	}
+	if code != 0 || link == "" || !strings.Contains(out, pki.FingerprintColon(root)) || errOut != "" {
+		t.Fatalf("--connect: %d %q %q", code, out, errOut)
+	}
+	if res, err := connect.ParseFragment(link[strings.Index(link, "#"):], h.now); err != nil || !bytes.Equal(res.DER, root.Raw) {
+		t.Fatalf("--connect link does not carry the root: %v", err)
+	}
+	if strings.Contains(strings.ToUpper(link), strings.ReplaceAll(pki.FingerprintColon(root), ":", "")) {
+		t.Fatal("the fingerprint must not travel in the link")
+	}
+	code, js, _ := h.run("--connect", "--base", "http://192.168.1.10:8080/connect/", "--json")
+	var cj map[string]string
+	if code != 0 || json.Unmarshal([]byte(js), &cj) != nil || !strings.HasPrefix(cj["link"], "http://192.168.1.10:8080/connect/#v=1&ca=") || cj["sha256"] != pki.FingerprintColon(root) {
+		t.Fatalf("--connect --base --json: %d %s", code, js)
+	}
+	if code, out, _ := h.run("--connect", "--base", "http://192.168.1.10/connect/"); code != 0 || !strings.Contains(out, "not HTTPS") {
+		t.Fatalf("a plain-HTTP base on the LAN must warn: %d %q", code, out)
+	}
+	for _, bad := range []string{"ftp://x/connect", "https://x/connect?a=b", "https://x/connect#old", "javascript:alert(1)"} {
+		if code, _, _ := h.run("--connect", "--base", bad); code != ExitError {
+			t.Fatalf("--connect --base %q must be refused, got %d", bad, code)
+		}
+	}
 	der := filepath.Join(h.root, "root.cer")
 	if code, _, _ := h.run("--export-ca", "--out", der, "--der"); code != 0 {
 		t.Fatal("export-ca failed")
@@ -194,7 +224,7 @@ func TestEndToEndStandard(t *testing.T) {
 	}
 
 	// JSON status is machine-readable and lists the certificate.
-	code, js, _ := h.run("--status", "--json")
+	code, js, _ = h.run("--status", "--json")
 	var rep statusReport
 	if code != 0 || json.Unmarshal([]byte(js), &rep) != nil || len(rep.Certificates) != 1 || rep.Root == nil || rep.Root.KeyOnline == nil || !*rep.Root.KeyOnline {
 		t.Fatalf("status --json: %d %s", code, js)
@@ -268,6 +298,15 @@ func TestV1InstallationIsDetectedAndUntouched(t *testing.T) {
 	}
 	if code, out, _ := h.run("--print-ca"); code != 0 || !strings.Contains(out, "BEGIN CERTIFICATE") {
 		t.Fatal("--print-ca must work on a v1 installation")
+	}
+	// The v1 root (pathlen:0) is a valid /connect root as well.
+	code, js, _ := h.run("--connect", "--json")
+	var cj map[string]string
+	if code != 0 || json.Unmarshal([]byte(js), &cj) != nil || !strings.HasPrefix(cj["link"], "https://local-https.luizbizzio.com/connect/#v=1&ca=") {
+		t.Fatalf("--connect on a v1 installation: %d %s", code, js)
+	}
+	if res, err := connect.ParseFragment(cj["link"][strings.Index(cj["link"], "#"):], h.now); err != nil || res.SHA256 != cj["sha256"] {
+		t.Fatalf("v1 /connect link: %v", err)
 	}
 	if code, out, _ := h.run("--status"); code != 0 || !strings.Contains(out, "v1 installation") || !strings.Contains(out, "autorenew_method: systemd") {
 		t.Fatalf("status on v1: %s", out)

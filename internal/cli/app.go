@@ -30,11 +30,10 @@ import (
 
 // Exit codes.
 const (
-	ExitOK           = 0
-	ExitError        = 1
-	ExitUsage        = 2
-	ExitRenewalDue   = 10 // v1 --check (local-https.sh:2297-2313)
-	ExitNotAvailable = 2
+	ExitOK         = 0
+	ExitError      = 1
+	ExitUsage      = 2
+	ExitRenewalDue = 10 // v1 --check (local-https.sh:2297-2313)
 )
 
 // App holds the process environment so commands are testable.
@@ -172,8 +171,6 @@ type command struct {
 	usage string
 	spec  spec
 	run   func(a *App, o *opts) int
-	// phase is set for commands not available in this development build.
-	phase string
 	// hidden commands are not listed in --help.
 	hidden bool
 }
@@ -243,7 +240,8 @@ func (a *App) commands() []command {
 			spec: spec{flags: []string{"--report"}}, run: (*App).cmdDoctor},
 		{names: []string{"--update", "update"}, usage: "[--yes] [--check]", help: "Install a newer signed release (verified; downgrades refused; never automatic)",
 			spec: spec{flags: []string{"--check"}, lenient: true}, run: (*App).cmdUpdate},
-		{names: []string{"--connect", "connect"}, help: "Print a /connect link to transfer the public Root CA", phase: "Phase 4"},
+		{names: []string{"--connect", "connect"}, usage: "[--base <url>]", help: "Print a link that installs the public Root CA on a phone or computer, and its fingerprint",
+			spec: spec{values: []string{"--base"}}, run: (*App).cmdConnect},
 	}
 }
 
@@ -269,10 +267,6 @@ func (a *App) Run(args []string) int {
 	if c == nil {
 		// v1 prints help for unknown commands and exits 0 (local-https.sh:2650-2653).
 		return a.cmdHelp(nil)
-	}
-	if c.phase != "" {
-		a.ui.Error("%s is not available in this development build yet (planned for %s of Local HTTPS 2.0).", c.names[0], c.phase)
-		return ExitNotAvailable
 	}
 	o, err := parseOpts(args[1:], c.spec)
 	if err != nil {
@@ -328,13 +322,8 @@ func (a *App) cmdVersion(*opts) int {
 func (a *App) cmdHelp(*opts) int {
 	w := a.Stdout
 	fmt.Fprintf(w, "%s %s\n\nUsage:\n", buildinfo.ProductName, buildinfo.Version)
-	var later []command
 	for _, c := range a.commands() {
 		if c.hidden {
-			continue
-		}
-		if c.phase != "" {
-			later = append(later, c)
 			continue
 		}
 		fmt.Fprintf(w, "  %s %s\n", buildinfo.Command, strings.TrimSpace(c.names[0]+" "+c.usage))
@@ -342,12 +331,6 @@ func (a *App) cmdHelp(*opts) int {
 	}
 	fmt.Fprintln(w, "\nGlobal options: --json, --no-color (or NO_COLOR=1), --verbose, --yes, --dry-run")
 	fmt.Fprintln(w, "Subcommand form also works, for example: local-https status")
-	if len(later) > 0 {
-		fmt.Fprintln(w, "\nNot available in this development build yet:")
-		for _, c := range later {
-			fmt.Fprintf(w, "  %-20s %s (%s)\n", c.names[0], c.help, c.phase)
-		}
-	}
 	fmt.Fprintf(w, "\nDocumentation and source: %s\n", buildinfo.RepoURL())
 	return ExitOK
 }

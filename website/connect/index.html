@@ -1,0 +1,123 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:,">
+  <title>Connect a device: Local HTTPS</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/theme.js"></script>
+  <script src="/connect/wasm_exec.js"></script>
+  <script src="/connect/connect.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Local HTTPS</a>
+  <nav><button id="theme" class="button" type="button">Light / dark</button></nav>
+</header>
+<main>
+  <h1>Connect a device</h1>
+  <p class="lead">Install your Local HTTPS Root CA on this device, so it trusts the certificates
+  of your home services.</p>
+
+  <div class="card">
+    <strong>Privacy:</strong> everything happens in this browser. The certificate is read from
+    the part of the link after <code>#</code>, which browsers never send to a server, and this
+    page sends nothing anywhere. The link is removed from the address bar after it is read.
+    Browser history, extensions or sync may still have seen it. That is harmless: it holds only
+    the <em>public</em> certificate.
+  </div>
+
+  <p id="loading">Loading the certificate reader…</p>
+  <div id="old-browser" class="card bad" hidden>This browser is too old for this page (WebAssembly
+    is needed: Chrome 95, Firefox 102, Safari 16 or newer). Copy <code>rootCA.crt</code> from your
+    server instead (<code>local-https --export-ca --out rootCA.crt</code>).</div>
+  <div id="load-error" class="card bad" hidden>The certificate reader could not be loaded. Reload the
+    page, or copy <code>rootCA.crt</code> from your server instead.</div>
+  <div id="no-link" class="card" hidden>No certificate in this link. On your server, run
+    <code>local-https --connect</code> and open the link it prints, or choose the
+    <code>rootCA.crt</code> file below.</div>
+  <div id="error" class="card bad" hidden><strong>Not installed:</strong> <span id="error-text"></span></div>
+
+  <section id="result" hidden>
+    <h2>1. Compare the fingerprint</h2>
+    <p>The SHA-256 fingerprint must be <strong>exactly</strong> the one
+    <code>local-https --connect</code> printed on your server. If it differs, stop.
+    A link or website can lie, but your server's terminal cannot.</p>
+    <div class="card"><div id="fp" class="fingerprint"></div></div>
+    <dl>
+      <dt>Name</dt><dd id="subject"></dd>
+      <dt>Organization</dt><dd id="org"></dd>
+      <dt>Valid from</dt><dd id="from"></dd>
+      <dt>Valid until</dt><dd id="until"></dd>
+    </dl>
+
+    <h2>2. Download</h2>
+    <div class="buttons">
+      <a id="dl-crt" class="button primary" download="local-https-root.crt">rootCA.crt (PEM)</a>
+      <a id="dl-cer" class="button" download="local-https-root.cer">rootCA.cer (DER)</a>
+      <a id="dl-mc" class="button" download="local-https-root.mobileconfig">iPhone / iPad / Mac profile (unsigned)</a>
+    </div>
+    <p class="warn">The profile is unsigned, so iOS shows it as "Unverified". That is expected:
+    what matters is the fingerprint you compared.</p>
+
+    <h2>3. Trust it on this device</h2>
+    <details id="os-ios"><summary>iPhone and iPad</summary>
+      <ol>
+        <li>Tap <strong>iPhone / iPad / Mac profile</strong> above, then <strong>Allow</strong>.</li>
+        <li>Settings &gt; General &gt; VPN &amp; Device Management: install the downloaded profile.</li>
+        <li>Settings &gt; General &gt; About &gt; Certificate Trust Settings: turn on full trust
+          for the Local HTTPS Root CA.</li>
+      </ol>
+    </details>
+    <details id="os-android"><summary>Android</summary>
+      <ol>
+        <li>Download <strong>rootCA.cer</strong>.</li>
+        <li>Settings &gt; Security &gt; Encryption &amp; credentials &gt; Install a certificate &gt;
+          CA certificate (names vary by manufacturer), and select the file.</li>
+        <li>Chrome trusts it. Many apps ignore certificates installed by the user; that is an
+          Android rule, not a Local HTTPS limitation.</li>
+      </ol>
+    </details>
+    <details id="os-windows"><summary>Windows</summary>
+      <ol>
+        <li>Download <strong>rootCA.cer</strong> and open it.</li>
+        <li>Install Certificate &gt; Local Machine &gt; Place all certificates in the following store &gt;
+          Trusted Root Certification Authorities.</li>
+      </ol>
+    </details>
+    <details id="os-mac"><summary>Mac</summary>
+      <ol>
+        <li>Download the profile (or <strong>rootCA.cer</strong>) and open it.</li>
+        <li>System Settings &gt; Privacy &amp; Security &gt; Profiles: install it, or in Keychain
+          Access set the certificate to <em>Always Trust</em> in the System keychain.</li>
+      </ol>
+    </details>
+    <details id="os-linux"><summary>Linux</summary>
+      <pre>sudo cp local-https-root.crt /usr/local/share/ca-certificates/local-https-root.crt
+sudo update-ca-certificates</pre>
+      <p>(Fedora and similar: <code>/etc/pki/ca-trust/source/anchors/</code> and
+      <code>update-ca-trust</code>.)</p>
+    </details>
+    <details id="os-firefox"><summary>Firefox (any system)</summary>
+      <p>Firefox may use its own certificate list: Settings &gt; Privacy &amp; Security &gt;
+      Certificates &gt; View Certificates &gt; Authorities &gt; Import, and tick
+      <em>Trust this CA to identify websites</em>.</p>
+    </details>
+  </section>
+
+  <h2>Or choose the file</h2>
+  <p>If you copied <code>rootCA.crt</code> to this device, choose it here. It is read
+  in this browser and never uploaded.</p>
+  <input id="file" type="file" accept=".crt,.cer,.pem,application/x-x509-ca-cert">
+</main>
+<footer>
+  This page uses no cookies, no analytics and no third-party resources. It contains no
+  private key and never asks for one. Source: <a href="https://github.com/luizbizzio/local-https">github.com/luizbizzio/local-https</a>.
+</footer>
+</body>
+</html>

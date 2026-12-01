@@ -16,7 +16,7 @@ actually executed, with where they ran.
 | 1 | Core: buildinfo, keystore, PKI, formats, config, state, discovery, lock, CLI basics, manual targets | done (gate met, CI run 46519158964) |
 | 2 | Migration, Pi-hole/Lighttpd/Technitium/Tailscale, renewal, deploy transactions, scheduler, doctor, recover, backup/restore, ledger, root backup/offline root, browser name-constraint matrix, strict/compatibility modes (ADR 0012) | in progress (see checklist) |
 | 3 | Windows/macOS/FreeBSD adapters, installers + `lh-verify`, updater, release tooling (no publishing), Docker | implemented (see checklist); signing keys to be generated offline by the maintainer |
-| 4 | Extra integrations, multi-cert UX, optional DNS records, website + `/connect` | not started |
+| 4 | Extra integrations, multi-cert UX, optional DNS records, website + `/connect` | in progress (see checklist) |
 | 5 | Security review, regression, docs, readiness report | not started |
 
 ## Phase 0 checklist
@@ -96,6 +96,20 @@ both criticality variants.
 - [x] Support matrix (`docs/compatibility/support-matrix.md`)
 - [ ] Maintainer: generate and commit the release public keys; publish `lh-verify-v1`; first signed release (each needs approval)
 - [ ] FreeBSD CI runner (cron.d and paths are implemented but not run in CI)
+
+## Phase 4 checklist
+
+- [x] `internal/connect`: link format, Go `crypto/x509` validation shared by the CLI and the page, private-key refusal, unsigned `.mobileconfig`, fuzzing
+- [x] `cmd/connect-wasm` and `tools/site/build.sh` (size budget, external-resource and network-API scan)
+- [x] Static website (`/`, `/connect/`), `_headers` with the ADR 0008 CSP, light and dark themes, no cookies or third-party resources
+- [x] `tools/sitepreview`: loopback server applying `_headers`; test fixtures
+- [x] `/connect` Playwright tests in Chromium, Firefox and WebKit with network capture (`tests/browser/connect.mjs`, CI job "Website and /connect")
+- [x] `local-https --connect [--base <url>]`: link and, separately, the fingerprint; works with v1 roots
+- [x] QR evaluation: not shipped in 2.0 (ADR 0008)
+- [ ] AdGuard Home and Nginx integrations with real tests
+- [ ] Multi-certificate UX
+- [ ] Optional local DNS records (Pi-hole, Technitium)
+- [ ] Maintainer: manual iOS and Android pass of `/connect`, then approval to deploy the website
 
 ## Decisions log (beyond the ADRs)
 

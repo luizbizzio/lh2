@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Local HTTPS: trusted HTTPS for your home network</title>
+  <meta name="description" content="Local HTTPS gives Pi-hole, Technitium and your other home services trusted HTTPS certificates from your own private CA.">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/theme.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Local HTTPS</a>
+  <nav>
+    <a href="/connect/">Connect a device</a>
+    <a href="https://github.com/luizbizzio/local-https">Source</a>
+    <button id="theme" class="button" type="button">Light / dark</button>
+  </nav>
+</header>
+<main>
+  <h1>Trusted HTTPS for your home network</h1>
+  <p class="lead">Local HTTPS runs your own private certificate authority and keeps
+  certificates for Pi-hole, Technitium and your other services valid,
+  renewed and deployed. Your devices trust it once; no warnings after that.</p>
+
+  <h2>Install</h2>
+  <p>Linux, macOS or FreeBSD:</p>
+  <pre>curl -fsSL https://github.com/luizbizzio/local-https/releases/latest/download/install.sh | sh</pre>
+  <p>Windows (PowerShell, as Administrator):</p>
+  <pre>irm https://github.com/luizbizzio/local-https/releases/latest/download/install.ps1 -OutFile install.ps1; .\install.ps1</pre>
+  <p>Both installers verify the release signature before anything is installed, and
+  there is no option to skip it. You can also download, read and verify the installer first.
+  The <a href="https://github.com/luizbizzio/local-https">repository</a> explains how.</p>
+
+  <h2>What it does</h2>
+  <div class="card">
+    <ul>
+      <li>Creates a private Root CA once. Service certificates come from an intermediate CA
+        that may only sign your own local names and networks (name constraints).</li>
+      <li>Detects Pi-hole and Technitium and sets them up, with automatic renewal and a
+        health check after every change. A failed change is rolled back.</li>
+      <li>Keeps working installations of version 1.x as they are: same root, same files.</li>
+      <li>Encrypted backups, an optional offline root key, and recovery tools for keys
+        that may have been exposed.</li>
+    </ul>
+  </div>
+
+  <h2>Put the Root CA on your devices</h2>
+  <p>Run <code>local-https --connect</code> on your server and open the link it prints on each
+  device, or copy <code>rootCA.crt</code> to the device yourself.
+  <a href="/connect/">The connect page</a> shows the fingerprint and explains the steps for
+  each system.</p>
+
+  <h2>Security, honestly</h2>
+  <p>Anyone who has your Root CA private key can create certificates your devices trust for
+  any website. Keep the server secure, make an encrypted root backup, and consider taking the
+  root key offline. The documentation states what the protections do and do not cover.</p>
+</main>
+<footer>
+  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.
+</footer>
+</body>
+</html>

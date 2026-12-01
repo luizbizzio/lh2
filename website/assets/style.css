@@ -1,0 +1,51 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --fg: #1d2127; --muted: #5b6470; --line: #d9dde3;
+  --card: #f5f7f9; --accent: #0b6bcb; --ok: #1a7f37; --warn: #9a6700; --bad: #c62828;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+:root[data-theme="dark"] {
+  --bg: #111418; --fg: #e6e8eb; --muted: #9aa4af; --line: #2c333b;
+  --card: #1a1f25; --accent: #5aa9ff; --ok: #57c26a; --warn: #e3b341; --bad: #ff7b72;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111418; --fg: #e6e8eb; --muted: #9aa4af; --line: #2c333b;
+    --card: #1a1f25; --accent: #5aa9ff; --ok: #57c26a; --warn: #e3b341; --bad: #ff7b72;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+header, main, footer { max-width: 52rem; margin: 0 auto; padding: 0 1.25rem; }
+header { display: flex; align-items: center; justify-content: space-between; padding-top: 1.25rem; }
+header a.brand { font-weight: 700; color: var(--fg); text-decoration: none; }
+nav a { margin-left: 1rem; }
+a { color: var(--accent); }
+h1 { font-size: 2rem; line-height: 1.2; margin: 2rem 0 .5rem; }
+h2 { font-size: 1.25rem; margin: 2rem 0 .5rem; }
+p.lead { font-size: 1.1rem; color: var(--muted); }
+code, pre, .mono { font-family: var(--mono); font-size: .92em; }
+pre { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .8rem 1rem; overflow-x: auto; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 1rem 1.25rem; margin: 1rem 0; }
+.fingerprint { font-family: var(--mono); font-size: 1rem; word-break: break-all; letter-spacing: .02em; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.buttons { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+.button {
+  display: inline-block; padding: .5rem .9rem; border-radius: 8px; border: 1px solid var(--line);
+  font: inherit; background: var(--bg); color: var(--fg); text-decoration: none; font-weight: 600; cursor: pointer;
+}
+.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+details { border: 1px solid var(--line); border-radius: 8px; padding: .5rem 1rem; margin: .5rem 0; }
+summary { cursor: pointer; font-weight: 600; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0; }
+dt { color: var(--muted); }
+dd { margin: 0; word-break: break-word; }
+footer { color: var(--muted); font-size: .9rem; padding-top: 2rem; padding-bottom: 2rem; border-top: 1px solid var(--line); margin-top: 3rem; }
+[hidden] { display: none !important; }
+#theme { font-size: .9rem; }

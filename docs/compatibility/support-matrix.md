@@ -51,3 +51,11 @@ means QEMU user-mode, not real hardware.
 
 See [name-constraints.md](name-constraints.md). Phones are tested by hand with
 [device-checklist.md](device-checklist.md).
+
+## Browsers (`/connect` page)
+
+| Browser | Evidence |
+|---|---|
+| Chromium, Firefox, WebKit (Playwright, Linux) | CI job "Website and /connect" on every push |
+| Safari on iOS, Chrome on Android | Not yet tested on real devices (required before the site is deployed) |
+| Browsers without WebAssembly (before Chrome 95, Firefox 102, Safari 16) | Shown a message and the `--export-ca` path |
