@@ -69,6 +69,11 @@ type App struct {
 	// Executable is set by tests so scheduled-run housekeeping (removing an
 	// update's backup) never touches the test binary.
 	Executable func() (string, error)
+	// Container is set in container mode (LOCAL_HTTPS_DATA_DIR): the run
+	// loop is the schedule and the image, not --update, brings new versions.
+	Container bool
+	// RunContext lets tests stop the run loop.
+	RunContext func(context.Context) context.Context
 
 	ui *ui
 }
@@ -226,6 +231,8 @@ func (a *App) commands() []command {
 			spec: spec{flags: []string{"--all", "--intermediate", "--root"}, values: []string{"--cert", "--root-backup", "--passphrase-file", "--reason"}}, run: (*App).cmdRecover},
 		{names: []string{"--revoke", "revoke"}, usage: "<serial>", help: "Record a certificate as revoked and replace it if it is in use",
 			spec: spec{positional: 1}, run: (*App).cmdRevoke},
+		{names: []string{"run"}, usage: "[--interval 12h]", help: "Renew in a foreground loop (the schedule inside the Docker image)",
+			spec: spec{values: []string{"--interval"}}, run: (*App).cmdRun},
 		{names: []string{"--new-hierarchy", "new-hierarchy"}, usage: "[prepare | activate] [--compatibility-mode] [--yes]",
 			help: "Migrated v1 installations: move to a new root with a name-constrained intermediate CA (prepare first, activate once devices trust it)",
 			spec: spec{positional: 1, flags: []string{"--compatibility-mode"}}, run: (*App).cmdNewHierarchy},

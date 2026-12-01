@@ -42,6 +42,10 @@ func (a *App) cmdUpdate(o *opts) int {
 	if !a.requirePrivileged() {
 		return ExitError
 	}
+	if a.Container {
+		a.ui.Error("--update is disabled in the container image; pull a newer image instead.")
+		return ExitError
+	}
 	ctx := context.Background()
 	u, err := a.newUpdater()
 	if err != nil {

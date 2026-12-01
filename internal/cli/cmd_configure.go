@@ -36,6 +36,10 @@ func (a *App) ensureScheduler(cfg *config.Config) {
 	if cfg.Scheduler.Origin == "v1" {
 		return
 	}
+	if a.Container {
+		a.ui.Info("Container mode: the image's \"run\" loop renews certificates (no host schedule is installed).")
+		return
+	}
 	var method string
 	var err error
 	switch {

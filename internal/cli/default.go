@@ -19,15 +19,24 @@ import (
 
 // NewDefault returns an App wired to the real process environment.
 func NewDefault() *App {
+	paths, privileged := platform.Default(), platform.IsPrivileged
+	dir := platform.DataDir()
+	if dir != "" {
+		// Container mode: everything under the data volume, owned by the
+		// unprivileged container user.
+		exe, _ := os.Executable()
+		paths = platform.ContainerPaths(dir, exe)
+		privileged = func() bool { return platform.IsPrivileged() || platform.OwnsDir(dir) }
+	}
 	return &App{
 		Stdout:      os.Stdout,
 		Stderr:      os.Stderr,
 		Stdin:       os.Stdin,
 		Getenv:      os.Getenv,
-		Paths:       platform.Default(),
+		Paths:       paths,
 		Now:         time.Now,
 		Runner:      execx.System{},
-		Privileged:  platform.IsPrivileged,
+		Privileged:  privileged,
 		StdinTTY:    term.IsTerminal(int(os.Stdin.Fd())),
 		StdoutTTY:   term.IsTerminal(int(os.Stdout.Fd())),
 		Hostname:    discovery.Hostname,
@@ -35,5 +44,6 @@ func NewDefault() *App {
 		PublicSpec:  keystore.Public(),
 		DirSpec:     keystore.PrivateDir(),
 		OpenDirSpec: keystore.DirSpec{Mode: 0o755, UID: -1, GID: -1},
+		Container:   dir != "",
 	}
 }

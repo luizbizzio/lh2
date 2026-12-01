@@ -1,0 +1,6 @@
+.git
+dist
+rebuild
+*.age
+*.key
+*.pfx

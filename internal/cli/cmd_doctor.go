@@ -502,7 +502,9 @@ func (d *doctor) checkServed(ctx context.Context, check, addr, serverName string
 
 func (d *doctor) checkScheduler(ctx context.Context, cfg *config.Config, st *state.State, now time.Time) {
 	a := d.a
-	if a.Scheduler == nil {
+	if a.Container {
+		d.add("Automatic renewal", sevOK, "container mode: the image's run loop renews certificates", "")
+	} else if a.Scheduler == nil {
 		method := a.hostScheduler().Detect(ctx)
 		if method == "" && cfg.Scheduler.Origin != "v1" {
 			d.add("Automatic renewal", sevFail, "no renewal timer or cron entry found", "local-https --configure")

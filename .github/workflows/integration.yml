@@ -198,6 +198,27 @@ jobs:
           sudo tail -n 80 /var/log/pihole/FTL.log || true
           sudo tail -n 40 /var/log/pihole/webserver.log || true
 
+  resources:
+    name: Resource budgets (RSS, ARMv6 under QEMU)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: bash tests/integration/resources.sh
+
+  docker:
+    name: Docker image (built and tested, not pushed)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tests/integration/docker.sh
+
   installer-linux:
     name: install.sh (Linux, OpenSSL and lh-verify)
     runs-on: ubuntu-24.04
