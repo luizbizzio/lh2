@@ -120,6 +120,45 @@ jobs:
         if: failure()
         run: sudo journalctl -u dns.service --no-pager -n 100
 
+  lighttpd:
+    name: Lighttpd (Pi-hole 5 layout)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go build -trimpath -o local-https ./cmd/local-https
+      - run: bash tests/integration/lighttpd.sh "$PWD/local-https"
+      - name: Diagnostics
+        if: failure()
+        run: |
+          sudo cat /etc/lighttpd/lighttpd.conf || true
+          sudo journalctl -u lighttpd --no-pager -n 60 || true
+          sudo cat /var/lib/local-https/state.json || true
+
+  migration-v1-lighttpd:
+    name: Real v1.1.2 to 2.0 migration (Lighttpd)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go build -trimpath -o local-https ./cmd/local-https
+      - run: bash tests/integration/migration-v1-lighttpd.sh "$PWD/local-https"
+      - name: Diagnostics
+        if: failure()
+        run: |
+          sudo cat /etc/lighttpd/lighttpd.conf || true
+          sudo ls -la /etc/ssl/servercerts /etc/local-https || true
+          sudo cat /etc/local-https/config.json /var/lib/local-https/state.json || true
+          sudo journalctl -u lighttpd -u local-https-renew.service --no-pager -n 80 || true
+
   migration-v1:
     name: Real v1.1.2 to 2.0 migration (Pi-hole 6)
     runs-on: ubuntu-24.04

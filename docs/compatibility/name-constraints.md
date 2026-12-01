@@ -48,7 +48,7 @@ no system trust store is modified.
 | Google Chrome | 158.0.8127.37 (macOS), 158.0.8127.89 (Windows) | yes | DNS, IPv4, IPv6 | `net::ERR_CERT_INVALID` | same |
 | Microsoft Edge | 158.0.4370.33, Windows | yes | DNS, IPv4, IPv6 | `net::ERR_CERT_INVALID` | same |
 | Safari (the app, not WebKit) | — | untested | untested | — | needs a signed-in macOS session; WebKit above shares its engine |
-| iOS / iPadOS, Android | — | untested | untested | — | Phase 2 manual device checklist |
+| iOS / iPadOS, Android | — | untested | untested | — | manual: [device-checklist.md](device-checklist.md) with `local-https --selftest-server` |
 
 Every row above was run with the constraints marked critical **and** with
 them marked non-critical (`LOCAL_HTTPS_TEST_NC_NONCRITICAL=1` for the library

@@ -113,3 +113,46 @@ expect_mode() {
   got=$(sudo stat -c '%a %U:%G' "$1")
   [ "$got" = "$2" ] || fail "$1 is '$got', expected '$2'"
 }
+
+# install_pihole5_fixture: Pi-hole 5's web server side, reproduced with the
+# distribution's real Lighttpd and mod_openssl: the conf-enabled marker that
+# v1 and 2.0 detect, and stub `pihole` and `pihole-FTL` commands that report
+# FTL v5 (no built-in web server). Pi-hole 5 itself is end of life and its
+# installer now installs v6, so the stubs stand in for it; everything Local
+# HTTPS changes (lighttpd.conf, the PEM, the service) is real.
+install_pihole5_fixture() {
+  sudo apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lighttpd lighttpd-mod-openssl >/dev/null
+  printf '# Pi-hole 5 admin interface (test fixture)\n' | sudo tee /etc/lighttpd/conf-available/15-pihole-admin.conf >/dev/null
+  sudo ln -sf ../conf-available/15-pihole-admin.conf /etc/lighttpd/conf-enabled/15-pihole-admin.conf
+  sudo mkdir -p /var/www/html/admin
+  echo "pi-hole admin fixture" | sudo tee /var/www/html/admin/index.html >/dev/null
+  sudo tee /usr/local/bin/pihole >/dev/null <<'STUB'
+#!/bin/sh
+# Test fixture: stands in for the Pi-hole 5 command.
+case "$1" in
+  -v|version) echo "Pi-hole version is v5.18.4 (Latest: v5.18.4)" ;;
+esac
+exit 0
+STUB
+  sudo tee /usr/local/bin/pihole-FTL >/dev/null <<'STUB'
+#!/bin/sh
+# Test fixture: FTL v5 has no web server and no --config.
+case "$1" in
+  --version|-v|version) echo "v5.25.2"; exit 0 ;;
+esac
+exit 1
+STUB
+  sudo chmod 0755 /usr/local/bin/pihole /usr/local/bin/pihole-FTL
+  echo "127.0.0.1 pi.hole" | sudo tee -a /etc/hosts >/dev/null
+  sudo systemctl enable --now lighttpd
+  sudo systemctl restart lighttpd
+  wait_for curl -fsS -o /dev/null http://127.0.0.1/admin/ || fail "Lighttpd did not start"
+  sudo cp /etc/lighttpd/lighttpd.conf /tmp/lighttpd.conf.orig
+}
+
+# served_intermediate ADDR NAME: the second certificate the server sends.
+served_intermediate() {
+  echo | openssl s_client -connect "$1" -servername "$2" -showcerts 2>/dev/null |
+    awk '/BEGIN CERT/{n++} n==2' | sed -n '/BEGIN CERT/,/END CERT/p'
+}
