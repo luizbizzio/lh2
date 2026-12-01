@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Security: Local HTTPS</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/theme.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Local HTTPS</a>
+  <nav>
+    <a href="/install/">Install</a>
+    <a href="/docs/">Docs</a>
+    <a href="/security/">Security</a>
+    <a href="/compatibility/">Compatibility</a>
+    <a href="/connect/">Connect a device</a>
+    <button id="theme" class="button" type="button">Light / dark</button>
+  </nav>
+</header>
+<main>
+  <h1>Security</h1>
+  <p class="lead">What Local HTTPS protects, what it cannot protect, and what you should
+  do. No independent security audit has been done; the project's own review is
+  published in the repository.</p>
+
+  <h2>The Root CA key is the crown jewel</h2>
+  <div class="card bad">
+    Anyone who has your Root CA private key can create certificates that your devices
+    trust for <strong>any</strong> website, including your bank. The name restrictions
+    described below do not limit the root key itself.
+  </div>
+  <ul>
+    <li>The key stays on your server, readable only by the administrator, and is never
+      sent to a device or a website.</li>
+    <li>Make an encrypted root backup (<code>local-https --backup-root</code>) and keep it
+      off the server.</li>
+    <li>Better: take the root key offline (<code>local-https --offline-root</code>). Everyday
+      renewals keep working; only the yearly intermediate renewal needs the backup.</li>
+    <li>Anyone with administrator access to the server can use any key that is on it.
+      Nothing in software can prevent that.</li>
+  </ul>
+
+  <h2>Certificates are limited to your network</h2>
+  <p>New installations issue service certificates from an intermediate CA that may only
+  sign your local names and private network addresses (X.509 name constraints). Local
+  HTTPS also checks every name itself before issuing. If the intermediate key leaked, it
+  could not create a certificate your devices accept for a public website, on clients that
+  enforce name constraints. Go, OpenSSL, NSS (Firefox), Windows, macOS, Chromium and
+  WebKit were tested. Phones are tested by hand with a checklist.</p>
+  <p>Some services cannot read the strict form of these restrictions (Pi-hole's built-in
+  web server today). For them only, and only after you approve it, a separate, narrower
+  intermediate marks the restrictions as non-critical. Clients that understand them
+  still enforce them; the trade-off is explained before you approve.</p>
+
+  <h2>Keys per service, short lifetimes</h2>
+  <p>Each service gets its own key, readable only by that service, and a new key at every
+  renewal. Certificates last 30 days by default. If a key may have leaked,
+  <code>local-https --recover</code> replaces it and records it so that it can never come
+  back through a rollback or a restored backup.</p>
+
+  <h2>Installation and updates</h2>
+  <p>Releases are signed with keys the maintainer keeps offline; the build servers never
+  sign. The installers and <code>local-https --update</code> verify the signature,
+  size and SHA-256, and refuse older versions. Updates never happen on their own.</p>
+
+  <h2>This website</h2>
+  <ul>
+    <li>Static pages: no cookies, analytics, accounts or third-party resources.</li>
+    <li><a href="/connect/">Connect a device</a> reads the public certificate from the part
+      of the link after <code>#</code>, which browsers do not send, and sends nothing
+      anywhere. Automated tests record every request in three browser engines to check this.</li>
+    <li>A website could still be compromised and show a wrong fingerprint. Always compare
+      the fingerprint with the one your server prints. Or skip the website and copy
+      <code>rootCA.crt</code> from the server.</li>
+    <li>Local HTTPS works fully without this website.</li>
+  </ul>
+
+  <h2>Reporting a vulnerability</h2>
+  <p>Please report security problems privately, as described in the repository's
+  <a href="https://github.com/luizbizzio/local-https/blob/main/SECURITY.md">SECURITY.md</a>,
+  not in public issues.</p>
+</main>
+<footer>
+  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.
+</footer>
+</body>
+</html>

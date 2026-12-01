@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Documentation: Local HTTPS</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/theme.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Local HTTPS</a>
+  <nav>
+    <a href="/install/">Install</a>
+    <a href="/docs/">Docs</a>
+    <a href="/security/">Security</a>
+    <a href="/compatibility/">Compatibility</a>
+    <a href="/connect/">Connect a device</a>
+    <button id="theme" class="button" type="button">Light / dark</button>
+  </nav>
+</header>
+<main>
+  <h1>Documentation</h1>
+  <p class="lead">The essentials. The full guides live in the repository's
+  <a href="https://github.com/luizbizzio/local-https/tree/main/docs">docs folder</a>, and
+  <code>local-https --help</code> lists every command.</p>
+
+  <h2>First steps</h2>
+  <ol>
+    <li><a href="/install/">Install</a> Local HTTPS on the machine that runs your services.</li>
+    <li><code>sudo local-https --install</code> creates your private CA, detects Pi-hole,
+      Technitium, AdGuard Home and Nginx, and asks before changing any of them.</li>
+    <li>Put the Root CA on each device: run <code>local-https --connect</code> and open the
+      link on the device, or copy <code>rootCA.crt</code> to it. Compare the fingerprint.</li>
+    <li>Optional: <code>sudo local-https --dns-record</code> adds a Pi-hole DNS record so
+      devices find the name.</li>
+    <li>Recommended: <code>sudo local-https --backup-root</code>, and keep the file off the
+      server.</li>
+  </ol>
+
+  <h2>Everyday commands</h2>
+  <table>
+    <tbody>
+      <tr><td><code>local-https --status</code></td><td>Version, CA, certificates, security mode, last run</td></tr>
+      <tr><td><code>local-https --list</code></td><td>Certificates with service, mode, expiry and last deployment</td></tr>
+      <tr><td><code>sudo local-https --doctor</code></td><td>Checks keys, chains, permissions, services, schedule and DNS, and suggests fixes (<code>--report</code> masks names for sharing)</td></tr>
+      <tr><td><code>sudo local-https --renew</code></td><td>Renews what is due. It also runs on its own on a schedule; <code>--force-renew</code> renews now</td></tr>
+      <tr><td><code>sudo local-https --configure</code></td><td>Detects services again and applies HTTPS to new ones</td></tr>
+      <tr><td><code>sudo local-https --add-cert ID ...</code></td><td>A certificate for any other program (PEM or PFX files, optional reload command)</td></tr>
+      <tr><td><code>local-https --print-ca</code>, <code>--export-ca</code>, <code>--fingerprint</code></td><td>The public Root CA certificate and its SHA-256 fingerprint</td></tr>
+      <tr><td><code>sudo local-https --backup</code> / <code>--restore FILE</code></td><td>Encrypted backup of configuration, CA and keys</td></tr>
+      <tr><td><code>sudo local-https --recover</code></td><td>Replaces keys or CAs that may have leaked and records them so they never return</td></tr>
+      <tr><td><code>sudo local-https --update</code></td><td>Installs a newer signed release; never automatic</td></tr>
+    </tbody>
+  </table>
+  <p>Add <code>--json</code> for machine-readable output, <code>--dry-run</code> to see a
+  change without making it, and <code>--yes</code> for scripts.</p>
+
+  <h2>Guides in the repository</h2>
+  <ul>
+    <li>Services: AdGuard Home, Nginx, local DNS records (<code>docs/integrations/</code>)</li>
+    <li>Root key protection and the offline root (<code>docs/security/root-key.md</code>)</li>
+    <li>Strict and compatibility modes (<code>docs/security/compatibility-mode.md</code>)</li>
+    <li>Upgrading from 1.x and moving to the new hierarchy (<code>docs/migration/</code>)</li>
+    <li>Testing your phones (<code>docs/compatibility/device-checklist.md</code>)</li>
+    <li>Release signing and verification (<code>docs/release/signing.md</code>)</li>
+  </ul>
+</main>
+<footer>
+  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.
+</footer>
+</body>
+</html>

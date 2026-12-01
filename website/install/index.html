@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Install: Local HTTPS</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/theme.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">Local HTTPS</a>
+  <nav>
+    <a href="/install/">Install</a>
+    <a href="/docs/">Docs</a>
+    <a href="/security/">Security</a>
+    <a href="/compatibility/">Compatibility</a>
+    <a href="/connect/">Connect a device</a>
+    <button id="theme" class="button" type="button">Light / dark</button>
+  </nav>
+</header>
+<main>
+  <h1>Install</h1>
+  <p class="lead">One command per system. The installer picks the right binary for your
+  system and verifies its signature before anything is installed. There is no option to
+  skip that check.</p>
+
+  <h2>Linux, macOS, FreeBSD</h2>
+  <pre>curl -fsSL https://github.com/luizbizzio/local-https/releases/latest/download/install.sh | sh</pre>
+  <p>It asks for administrator rights (sudo) only for the final step, and says why.</p>
+
+  <h2>Windows (PowerShell)</h2>
+  <pre>irm https://github.com/luizbizzio/local-https/releases/latest/download/install.ps1 -OutFile install.ps1
+.\install.ps1</pre>
+  <p>It asks for elevation through the normal Windows prompt. It never bypasses UAC or
+  the execution policy. Afterwards, run <code>local-https</code> from any terminal.</p>
+
+  <h2>Docker</h2>
+  <p>The image holds only the static binary, runs as an unprivileged user and keeps all
+  state on the <code>/data</code> volume. It does not change services on the host.
+  Other containers read the certificates from <code>/data/exports</code>.</p>
+  <pre>docker run --rm -v local-https:/data IMAGE --install --domain home.arpa --yes
+docker run --rm -v local-https:/data IMAGE --add-cert web --name web.home.arpa \
+    --no-host-identity --out bundle:/data/exports/web.pem
+docker run -d --name local-https -v local-https:/data IMAGE</pre>
+  <p>The last command keeps the container running and renews certificates. Replace
+  <code>IMAGE</code> with the published image named in the release notes. Until an image
+  is published, build it from the repository with <code>docker build -t local-https .</code>.</p>
+
+  <h2>Download, read, verify, then run</h2>
+  <p>If you prefer not to pipe a script into a shell:</p>
+  <ol>
+    <li>Download <code>install.sh</code> (or <code>install.ps1</code>) from the release page.</li>
+    <li>Read it. It is short, and the release signing keys are written at its top.</li>
+    <li>Compare those keys with the public keys in the repository
+      (<code>internal/release/keys/</code>), which are also built into the program.</li>
+    <li>Run it. It downloads the release manifest, verifies the signature with OpenSSL,
+      LibreSSL, .NET or a small pinned verifier, then checks the binary's size and SHA-256.</li>
+  </ol>
+
+  <h2>Coming from version 1.x</h2>
+  <p>Run <code>local-https --update</code> as before, or the installer above. Your Root CA,
+  files, schedule and commands stay as they are, and devices do not need to trust anything
+  new. Moving to the new certificate hierarchy is a separate, explicit step
+  (<code>local-https --new-hierarchy</code>).</p>
+
+  <h2>Uninstall</h2>
+  <pre>sudo local-https --uninstall</pre>
+  <p>Keys, certificates and the configuration are kept unless you add
+  <code>--purge-certs</code> and confirm it.</p>
+</main>
+<footer>
+  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.
+</footer>
+</body>
+</html>

@@ -18,13 +18,18 @@
 # newer image instead). Built and tested in CI; never pushed without the
 # maintainer's approval.
 
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+# The build stage runs on the build machine and cross-compiles for the
+# target platform (docker buildx --platform linux/amd64,linux/arm64,
+# linux/arm/v7,linux/arm/v6); the final stage only copies files, so no
+# emulation is needed.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+ARG TARGETOS=linux TARGETARCH TARGETVARIANT
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=2.0.0-dev
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+RUN GOARM="${TARGETVARIANT#v}" GOOS="$TARGETOS" GOARCH="$TARGETARCH" CGO_ENABLED=0 go build -trimpath -buildvcs=false \
       -ldflags "-s -w -X github.com/luizbizzio/local-https/internal/buildinfo.Version=${VERSION}" \
       -o /out/local-https ./cmd/local-https \
  && mkdir -p /out/data/exports /out/tmp \

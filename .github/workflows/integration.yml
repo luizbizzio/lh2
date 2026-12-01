@@ -250,6 +250,18 @@ jobs:
         with:
           persist-credentials: false
       - run: bash tests/integration/docker.sh
+      # Multi-architecture build (exported locally, not pushed): every
+      # platform's binary must be a static executable for that CPU.
+      - name: Multi-architecture build
+        run: |
+          docker buildx create --use --name multi >/dev/null
+          docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6 \
+            --build-arg VERSION=2.0.0-ci --output type=local,dest="$RUNNER_TEMP/img" .
+          for p in linux_amd64:x86-64 linux_arm64:aarch64 linux_arm_v7:ARM linux_arm_v6:ARM; do
+            f="$RUNNER_TEMP/img/${p%%:*}/local-https"
+            file "$f" | tee /dev/stderr | grep -q "statically linked" || { echo "::error::$f is not static"; exit 1; }
+            file "$f" | grep -q "${p##*:}" || { echo "::error::$f has the wrong architecture"; exit 1; }
+          done
 
   installer-linux:
     name: install.sh (Linux, OpenSSL and lh-verify)

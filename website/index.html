@@ -16,8 +16,11 @@
 <header>
   <a class="brand" href="/">Local HTTPS</a>
   <nav>
+    <a href="/install/">Install</a>
+    <a href="/docs/">Docs</a>
+    <a href="/security/">Security</a>
+    <a href="/compatibility/">Compatibility</a>
     <a href="/connect/">Connect a device</a>
-    <a href="https://github.com/luizbizzio/local-https">Source</a>
     <button id="theme" class="button" type="button">Light / dark</button>
   </nav>
 </header>
@@ -32,17 +35,20 @@
   <pre>curl -fsSL https://github.com/luizbizzio/local-https/releases/latest/download/install.sh | sh</pre>
   <p>Windows (PowerShell, as Administrator):</p>
   <pre>irm https://github.com/luizbizzio/local-https/releases/latest/download/install.ps1 -OutFile install.ps1; .\install.ps1</pre>
-  <p>Both installers verify the release signature before anything is installed, and
-  there is no option to skip it. You can also download, read and verify the installer first.
-  The <a href="https://github.com/luizbizzio/local-https">repository</a> explains how.</p>
+  <p>Docker: a small unprivileged image that keeps its state on a volume and exports
+  certificates for other containers. See <a href="/install/">Install</a>.</p>
+  <p>The installers verify the release signature before anything is installed, and
+  there is no option to skip it. You can also download, read and verify the installer
+  first; <a href="/install/">Install</a> explains how.</p>
 
   <h2>What it does</h2>
   <div class="card">
     <ul>
       <li>Creates a private Root CA once. Service certificates come from an intermediate CA
         that may only sign your own local names and networks (name constraints).</li>
-      <li>Detects Pi-hole and Technitium and sets them up, with automatic renewal and a
-        health check after every change. A failed change is rolled back.</li>
+      <li>Detects Pi-hole, Technitium, AdGuard Home and Nginx and sets them up when you
+        approve, with automatic renewal and a health check after every change. A failed
+        change is rolled back. Any other program can use a manual certificate.</li>
       <li>Keeps working installations of version 1.x as they are: same root, same files.</li>
       <li>Encrypted backups, an optional offline root key, and recovery tools for keys
         that may have been exposed.</li>
@@ -58,7 +64,9 @@
   <h2>Security, honestly</h2>
   <p>Anyone who has your Root CA private key can create certificates your devices trust for
   any website. Keep the server secure, make an encrypted root backup, and consider taking the
-  root key offline. The documentation states what the protections do and do not cover.</p>
+  root key offline. <a href="/security/">Security</a> states what the protections do and do
+  not cover, and <a href="/compatibility/">Compatibility</a> what has been tested.</p>
+  <p>Source code: <a href="https://github.com/luizbizzio/local-https">github.com/luizbizzio/local-https</a>.</p>
 </main>
 <footer>
   Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
