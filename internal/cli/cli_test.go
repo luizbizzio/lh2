@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/discovery"
 	"github.com/luizbizzio/local-https/internal/execx"
 	"github.com/luizbizzio/local-https/internal/formats"
 	"github.com/luizbizzio/local-https/internal/keystore"
@@ -45,6 +47,7 @@ type harness struct {
 	priv   bool
 	env    map[string]string
 	runner *noTools
+	sched  func(context.Context) (string, error)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -60,10 +63,15 @@ func (h *harness) app(stdout, stderr *bytes.Buffer) *App {
 		Getenv: func(k string) string { return h.env[k] }, Paths: h.paths,
 		Now: func() time.Time { return h.now }, Runner: h.runner,
 		Privileged: func() bool { return h.priv }, Hostname: func() string { return "pihole" },
+		Addresses: func() ([]discovery.Addr, error) {
+			return []discovery.Addr{{IP: netip.MustParseAddr("192.168.1.10"), Iface: "eth0"}}, nil
+		},
 		PrivateSpec: rel(keystore.Private()), PublicSpec: rel(keystore.Public()),
 		DirSpec:        keystore.DirSpec{Mode: 0o700, UID: -1, GID: -1, WindowsIncludeCurrentUser: true},
 		OpenDirSpec:    keystore.DirSpec{Mode: 0o755, UID: -1, GID: -1, WindowsIncludeCurrentUser: true},
 		OutputSpecHook: func(s *keystore.FileSpec) { s.WindowsIncludeCurrentUser = true },
+		UnitDir:        filepath.Join(h.root, "units"),
+		Scheduler:      h.sched,
 	}
 }
 

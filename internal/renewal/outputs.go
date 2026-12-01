@@ -139,7 +139,10 @@ func renderPEM(f config.OutputFormat, leaf *x509.Certificate, chain []*x509.Cert
 // LOCAL_HTTPS_PFX_PASSWORD / LOCAL_HTTPS_PFX_PASSWORD_FILE are honoured
 // when the password is first created (local-https.sh:1298-1312). A
 // migrated installation keeps v1's .pfx-pass file and password.
-func (e *Engine) pfxPassword(c *config.Certificate) (secret.Value, error) {
+func (e *Engine) pfxPassword(c *config.Certificate) (secret.Value, error) { return e.PFXPassword(c) }
+
+// PFXPassword returns (creating if needed) the PFX password of c.
+func (e *Engine) PFXPassword(c *config.Certificate) (secret.Value, error) {
 	path := e.Paths.SecretFile(c.ID)
 	if c.Kind == config.KindLegacyV1 {
 		path = e.Paths.Legacy(platform.LegacyPFXPass)

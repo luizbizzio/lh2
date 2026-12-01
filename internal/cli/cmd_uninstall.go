@@ -1,0 +1,238 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Copyright (c) 2024-2026 Luiz Bizzio
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/integrations/pihole"
+	"github.com/luizbizzio/local-https/internal/integrations/technitium"
+	"github.com/luizbizzio/local-https/internal/keystore"
+	"github.com/luizbizzio/local-https/internal/platform"
+	"github.com/luizbizzio/local-https/internal/scheduler"
+)
+
+// v1 cron log and logrotate files (local-https.sh:107-108).
+const (
+	v1CronLog   = "/var/log/local-https-renew.log"
+	v1Logrotate = "/etc/logrotate.d/local-https-renew"
+)
+
+func (a *App) typed(word, prompt string) bool {
+	if !a.ui.interactive {
+		return false
+	}
+	return strings.TrimSpace(a.ui.Ask(prompt, "")) == word
+}
+
+// cmdUninstall removes the program and its schedule. Keys, certificates,
+// the Root CA and the compromise ledger are kept unless --purge-certs is
+// given and confirmed (v1 local-https.sh:2231-2295, with v1's gaps fixed:
+// Pi-hole FTL and Technitium are never left pointing at deleted files).
+func (a *App) cmdUninstall(o *opts) int {
+	if !a.requirePrivileged() {
+		return ExitError
+	}
+	ctx := context.Background()
+	purge := o.has("--purge-certs")
+	in := a.detect()
+	var cfg *config.Config
+	if in.kind == installV2 && in.err == nil {
+		cfg = in.cfg
+	}
+	u := a.ui
+	u.Println("")
+	u.Println("==================== local-https uninstall ====================")
+	u.Println("\nThis will remove:")
+	u.Println("- " + a.Paths.Binary)
+	u.Println("- the renewal schedule (local-https-renew.service and .timer, or the cron entry)")
+	u.Println("- " + v1CronLog + " and " + v1Logrotate + " (if present)")
+	u.Println("- runtime state in " + a.Paths.StateDir + " (the compromise ledger is kept)")
+	u.Println("- the Lighttpd block (# BEGIN local-https) (if present)")
+	if purge {
+		u.Println("\nAlso requested (--purge-certs):")
+		u.Println("- Root CA, keys and certificates: " + strings.Join(a.purgeTargets(cfg), ", "))
+		u.Println("- Pi-hole FTL is switched back to its own certificate; the Technitium drop-in is removed")
+	} else {
+		u.Println("\nKept: Root CA, keys, certificates and configuration. Certificates will no longer be renewed.")
+	}
+	u.Println("")
+	if !o.has("--yes") {
+		if !a.typed("UNINSTALL", "Type UNINSTALL to continue") {
+			u.Error("Cancelled.")
+			return ExitError
+		}
+		if purge && !a.typed("PURGE", "Type PURGE to delete keys and certificates too") {
+			u.Error("Cancelled (purge).")
+			return ExitError
+		}
+	}
+	var errs []error
+	if runtime.GOOS == "linux" {
+		svcs := platform.Services{Runner: a.Runner}
+		errs = append(errs, scheduler.Linux{Runner: a.Runner, Services: svcs, UnitDir: a.unitDir(), CronDir: "/etc/cron.d", Binary: a.Paths.Binary}.Remove(ctx))
+		for _, f := range []string{v1CronLog, v1Logrotate} {
+			errs = append(errs, keystore.RemoveFile(f))
+		}
+		if b, err := keystore.ReadFileSafe(lighttpdConfig, 1<<20); err == nil && strings.Contains(string(b), pihole.BeginMarker) {
+			if out := pihole.Remove(b); !bytes.Equal(out, b) {
+				mode, uid, gid, _ := keystore.FileMeta(lighttpdConfig)
+				errs = append(errs, keystore.WriteFileAtomic(lighttpdConfig, out, keystore.FileSpec{Mode: os.FileMode(mode), UID: uid, GID: gid}))
+				errs = append(errs, svcs.Restart(ctx, "lighttpd"))
+			}
+		}
+		if purge {
+			errs = append(errs, a.unhookServicesForPurge(ctx)...)
+		}
+	}
+	// Runtime state: everything except the ledger (and its anchor, in the
+	// config directory) unless purging.
+	if entries, err := os.ReadDir(a.Paths.StateDir); err == nil {
+		for _, en := range entries {
+			p := filepath.Join(a.Paths.StateDir, en.Name())
+			if !purge && p == a.Paths.LedgerFile {
+				continue
+			}
+			errs = append(errs, os.RemoveAll(p))
+		}
+	}
+	if purge {
+		for _, p := range a.purgeTargets(cfg) {
+			errs = append(errs, os.RemoveAll(p))
+		}
+		_ = os.Remove(a.Paths.StateDir)
+	}
+	errs = append(errs, keystore.RemoveFile(a.Paths.Binary))
+	if err := errors.Join(errs...); err != nil {
+		u.Warn("Some items could not be removed: %v", err)
+	}
+	u.Println("")
+	u.OK("Uninstall completed.")
+	if purge {
+		u.Info("Remove the old Root CA from your devices if you no longer use it.")
+	}
+	return ExitOK
+}
+
+// purgeTargets lists the directories --purge-certs deletes.
+func (a *App) purgeTargets(cfg *config.Config) []string {
+	var out []string
+	if a.Paths.LegacyCertDir != "" {
+		if _, err := os.Stat(a.Paths.Legacy(platform.LegacyRootCert)); err == nil {
+			out = append(out, a.Paths.LegacyCertDir)
+		}
+	}
+	if _, err := os.Stat(a.Paths.ConfigDir); err == nil {
+		out = append(out, a.Paths.ConfigDir)
+	}
+	return out
+}
+
+// unhookServicesForPurge makes sure no service keeps pointing at files that
+// are about to be deleted.
+func (a *App) unhookServicesForPurge(ctx context.Context) []error {
+	var errs []error
+	svcs := platform.Services{Runner: a.Runner}
+	if info, err := pihole.Detect(ctx, a.Runner, nil); err == nil && info.Stack == pihole.StackFTL {
+		ours := strings.HasPrefix(info.TLSCert, a.Paths.ConfigDir+string(filepath.Separator)) ||
+			(a.Paths.LegacyCertDir != "" && strings.HasPrefix(info.TLSCert, a.Paths.LegacyCertDir+string(filepath.Separator)))
+		if ours {
+			a.ui.Info("Switching Pi-hole FTL back to its own certificate...")
+			errs = append(errs, pihole.FTL{Runner: a.Runner, Services: svcs}.Revert(ctx))
+		}
+	}
+	tech := technitium.Detect(ctx, svcs, a.unitDir())
+	if tech.Unit != "" {
+		errs = append(errs, technitium.RemoveDropin(ctx, svcs, a.unitDir(), tech.Unit))
+	}
+	if tech.Present {
+		a.ui.Warn("Technitium still points at the deleted PFX. In its web console, choose Settings > Web Service and enable the self-signed certificate (or set another certificate).")
+	}
+	return errs
+}
+
+func (a *App) cmdRotatePFXPass(o *opts) int {
+	if !a.requirePrivileged() {
+		return ExitError
+	}
+	ctx := context.Background()
+	in := a.detect()
+	switch {
+	case in.kind == installNone:
+		a.ui.Error("%v", errNotInstalled)
+		return ExitError
+	case in.kind == installV1:
+		cfg, err := a.adoptV1(ctx, false)
+		if err != nil {
+			a.ui.Error("%v. Your v1 files were not changed.", err)
+			return ExitError
+		}
+		in = installation{kind: installV2, cfg: cfg}
+	case in.err != nil:
+		a.ui.Error("%v", in.err)
+		return ExitError
+	}
+	cfg := in.cfg
+	id := o.value("--target")
+	if id == "" {
+		var pfx []string
+		for _, c := range cfg.Certificates {
+			if outputPath(&c, config.FormatPFX) != "" {
+				pfx = append(pfx, c.ID)
+			}
+		}
+		if len(pfx) != 1 {
+			a.ui.Error("choose a certificate with --target <id> (PFX certificates: %s)", strings.Join(pfx, ", "))
+			return ExitUsage
+		}
+		id = pfx[0]
+	}
+	c := cfg.Find(id)
+	if c == nil || outputPath(c, config.FormatPFX) == "" {
+		a.ui.Error("certificate %q has no PFX output", id)
+		return ExitError
+	}
+	feedsTech := false
+	for _, k := range serviceKinds(c) {
+		feedsTech = feedsTech || k == config.KindTechnitium
+	}
+	if feedsTech && !a.ui.interactive && a.Getenv("LOCAL_HTTPS_TECH_PASS") == "" && a.Getenv("LOCAL_HTTPS_TECH_PASS_FILE") == "" {
+		a.ui.Error("Technitium uses this PFX. For a non-interactive rotation, set LOCAL_HTTPS_TECH_PASS or LOCAL_HTTPS_TECH_PASS_FILE.")
+		return ExitError
+	}
+	// Replace the password file; the next deployment rewrites the PFX.
+	path := a.Paths.SecretFile(id)
+	if c.Kind == config.KindLegacyV1 {
+		path = a.Paths.Legacy(platform.LegacyPFXPass)
+	}
+	if err := keystore.RemoveFile(path); err != nil {
+		a.ui.Error("%v", err)
+		return ExitError
+	}
+	if _, err := a.newPasswordReader(cfg)(c); err != nil {
+		a.ui.Error("%v", err)
+		return ExitError
+	}
+	a.ui.OK("PFX password rotated: %s", path)
+	a.ui.Info("To print it: local-https --print-pfx-pass%s", map[bool]string{true: "", false: " --target " + id}[c.Kind == config.KindLegacyV1])
+	if feedsTech {
+		tech := technitium.Detect(ctx, platform.Services{Runner: a.Runner}, a.unitDir())
+		return a.configureTechnitiumAPI(ctx, cfg, id, tech)
+	}
+	if code := a.renewOpts(cfg, renewArgs{only: []string{id}}); code != ExitOK {
+		return code
+	}
+	a.ui.OK("PFX password rotation completed.")
+	return ExitOK
+}

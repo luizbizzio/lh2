@@ -351,3 +351,39 @@ func pkiHex(c *x509.Certificate) string {
 }
 
 func formatsFingerprint(c *x509.Certificate) string { return pki.FingerprintHex(c) }
+
+func TestDamagedLedgerBlocksRestoreButNotRenewal(t *testing.T) {
+	tf := newTx(t)
+	tf.run(t, t0)
+	prev := *tf.st.Certificates["web"]
+	e := tf.engine(t, t0.Add(21*24*time.Hour))
+	e.LedgerDamaged = ledger.ErrTampered
+	tf.svc.failVerify = true
+	rs, err := e.Run(context.Background(), tf.host, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := rs[0]
+	if !r.Issued || r.RolledBack || r.Err == nil || !strings.Contains(r.Err.Error(), "NOT restored") {
+		t.Fatalf("with a damaged ledger, old material must not be restored: %+v", r)
+	}
+	if tf.st.Certificates["web"].Serial == prev.Serial {
+		t.Fatal("the new certificate must remain in place")
+	}
+	// A healthy renewal still works with a damaged ledger, and a current
+	// certificate is not treated as compromised (no reissue loop).
+	tf.svc.failVerify = false
+	e2 := tf.engine(t, t0.Add(21*24*time.Hour+time.Hour))
+	e2.LedgerDamaged = ledger.ErrTampered
+	e2.Force = true
+	rs, _ = e2.Run(context.Background(), tf.host, nil)
+	if rs[0].Err != nil || !rs[0].Deployed {
+		t.Fatalf("renewal with a damaged ledger: %+v", rs[0])
+	}
+	e3 := tf.engine(t, t0.Add(21*24*time.Hour+2*time.Hour))
+	e3.LedgerDamaged = ledger.ErrTampered
+	rs, _ = e3.Run(context.Background(), tf.host, nil)
+	if rs[0].Issued || rs[0].Deployed {
+		t.Fatalf("a damaged ledger must not cause a reissue on every run: %+v", rs[0])
+	}
+}

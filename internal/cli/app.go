@@ -12,6 +12,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/buildinfo"
+	"github.com/luizbizzio/local-https/internal/discovery"
 	"github.com/luizbizzio/local-https/internal/execx"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/platform"
@@ -46,8 +48,9 @@ type App struct {
 	Privileged func() bool
 	// StdinTTY and StdoutTTY report whether the streams are terminals.
 	StdinTTY, StdoutTTY bool
-	// Hostname and Discover are injectable for tests.
-	Hostname func() string
+	// Hostname and Addresses are injectable for tests.
+	Hostname  func() string
+	Addresses func() ([]discovery.Addr, error)
 
 	// File protections (tests relax Windows ACLs).
 	PrivateSpec keystore.FileSpec
@@ -56,6 +59,10 @@ type App struct {
 	OpenDirSpec keystore.DirSpec
 	// OutputSpecHook adjusts output file protections (tests only).
 	OutputSpecHook func(*keystore.FileSpec)
+	// UnitDir is the systemd unit directory (tests only; default /etc/systemd/system).
+	UnitDir string
+	// Scheduler replaces the real schedule installation (tests only).
+	Scheduler func(ctx context.Context) (string, error)
 
 	ui *ui
 }
@@ -167,7 +174,7 @@ func (a *App) commands() []command {
 		{names: []string{"--install", "install"}, usage: "[--domain <name>] [--yes] [--dry-run]", help: "Create the private CA and configuration on this host",
 			spec: spec{values: []string{"--domain"}, lenient: true}, run: (*App).cmdInstall},
 		{names: []string{"--renew", "renew"}, usage: "[--force-renew] [--domain <name>] [--only <id>] [--dry-run]", help: "Renew certificates that are due and repair deployed files",
-			spec: spec{flags: []string{"--force-renew"}, values: []string{"--domain", "--only"}, lenient: true}, run: (*App).cmdRenew},
+			spec: spec{flags: []string{"--force-renew"}, values: []string{"--domain", "--only", "--jitter"}, lenient: true}, run: (*App).cmdRenew},
 		{names: []string{"--check", "check"}, help: "Exit 10 if a renewal is needed, 0 otherwise", spec: spec{lenient: true}, run: (*App).cmdCheck},
 		{names: []string{"--status", "status"}, help: "Show version, CA, certificates and last run", spec: spec{lenient: true}, run: (*App).cmdStatus},
 		{names: []string{"--list", "list"}, help: "List managed certificates", run: (*App).cmdList},
@@ -183,9 +190,12 @@ func (a *App) commands() []command {
 		{names: []string{"--print-pfx-pass", "print-pfx-pass"}, usage: "[--target <id>]", help: "Print a PFX password (root only)",
 			spec: spec{values: []string{"--target"}, lenient: true}, run: (*App).cmdPrintPFXPass},
 
-		{names: []string{"--configure", "configure"}, help: "Re-detect services and reapply deployment", phase: "Phase 2"},
-		{names: []string{"--uninstall", "uninstall"}, help: "Remove the program (keeps keys unless --purge-certs)", phase: "Phase 2"},
-		{names: []string{"--rotate-pfx-pass", "rotate-pfx-pass"}, help: "Rotate the PFX password and redeploy", phase: "Phase 2"},
+		{names: []string{"--configure", "configure"}, usage: "[--domain <name>]", help: "Re-detect Pi-hole and Technitium and apply HTTPS to them",
+			spec: spec{values: []string{"--domain"}, lenient: true}, run: (*App).cmdConfigure},
+		{names: []string{"--uninstall", "uninstall"}, usage: "[--yes] [--purge-certs]", help: "Remove the program and schedule (keys and certificates are kept unless --purge-certs)",
+			spec: spec{flags: []string{"--purge-certs"}, lenient: true}, run: (*App).cmdUninstall},
+		{names: []string{"--rotate-pfx-pass", "rotate-pfx-pass"}, usage: "[--target <id>]", help: "Rotate a PFX password, rebuild the PFX and update Technitium",
+			spec: spec{values: []string{"--target"}, lenient: true}, run: (*App).cmdRotatePFXPass},
 		{names: []string{"--doctor", "doctor"}, help: "Diagnose certificates, permissions and services", phase: "Phase 2"},
 		{names: []string{"--backup", "backup"}, help: "Write an encrypted backup", phase: "Phase 2"},
 		{names: []string{"--restore", "restore"}, help: "Restore an encrypted backup", phase: "Phase 2"},

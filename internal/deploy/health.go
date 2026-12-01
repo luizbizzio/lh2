@@ -75,3 +75,46 @@ func WaitForCertificate(ctx context.Context, addr, serverName string, root, want
 		}
 	}
 }
+
+// CheckTLSChain connects to addr and verifies only that the served chain
+// leads to root (no name check). It is used to recognise a service that
+// already serves a certificate from the local CA, never to accept a
+// connection for sending data.
+func CheckTLSChain(ctx context.Context, addr string, root *x509.Certificate) (*x509.Certificate, error) {
+	pool := x509.NewCertPool()
+	pool.AddCert(root)
+	var leaf *x509.Certificate
+	d := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 5 * time.Second},
+		Config: &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true, //nolint:gosec // replaced by VerifyPeerCertificate
+			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+				if len(raw) == 0 {
+					return errors.New("no certificate")
+				}
+				c, err := x509.ParseCertificate(raw[0])
+				if err != nil {
+					return err
+				}
+				inter := x509.NewCertPool()
+				for _, r := range raw[1:] {
+					if ic, err := x509.ParseCertificate(r); err == nil {
+						inter.AddCert(ic)
+					}
+				}
+				if _, err := c.Verify(x509.VerifyOptions{Roots: pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
+					return err
+				}
+				leaf = c
+				return nil
+			},
+		},
+	}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	conn.Close()
+	return leaf, nil
+}

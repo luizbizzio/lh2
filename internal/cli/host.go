@@ -22,7 +22,7 @@ import (
 // logged-out Tailscale is not an error.
 func (a *App) discoverHost(ctx context.Context, wantTailscale bool) renewal.Host {
 	h := renewal.Host{Hostname: a.Hostname()}
-	addrs, err := discovery.Addresses()
+	addrs, err := a.addresses()
 	if err != nil {
 		a.ui.Warn("Could not list network addresses: %v", err)
 	}
@@ -120,4 +120,11 @@ func scopeNames(cfg *config.Config, h renewal.Host) []string {
 		}
 	}
 	return names
+}
+
+func (a *App) addresses() ([]discovery.Addr, error) {
+	if a.Addresses != nil {
+		return a.Addresses()
+	}
+	return discovery.Addresses()
 }

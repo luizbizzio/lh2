@@ -95,6 +95,10 @@ type Engine struct {
 	Services func(c *config.Certificate) []deploy.Service
 	// Ledger is the loaded compromise ledger (nil means empty).
 	Ledger *ledger.Ledger
+	// LedgerDamaged is set when the ledger failed verification (edited,
+	// truncated, unreadable). Old material is then never reused or
+	// restored, but fresh issuance continues (ADR 0011).
+	LedgerDamaged error
 	// Save persists state at transaction boundaries.
 	Save func() error
 	// Location is used for the restart window (default time.Local).
@@ -162,11 +166,21 @@ func (e *Engine) warn(f string, a ...any) {
 	}
 }
 
+// ledgerCheck reports material known to be compromised.
 func (e *Engine) ledgerCheck(spki, cert string) error {
 	if e.Ledger == nil {
 		return nil
 	}
 	return e.Ledger.Check(spki, cert)
+}
+
+// mayReuse refuses old material that is known compromised, and refuses
+// all old material while the ledger cannot be trusted.
+func (e *Engine) mayReuse(spki, cert string) error {
+	if e.LedgerDamaged != nil {
+		return fmt.Errorf("the compromise ledger cannot be trusted, so old keys and certificates are not reused or restored: %w", e.LedgerDamaged)
+	}
+	return e.ledgerCheck(spki, cert)
 }
 
 func (e *Engine) scope() *pki.Scope {
@@ -226,7 +240,17 @@ func (e *Engine) Decide(c *config.Certificate, h Host) Decision {
 			curIPs = append(curIPs, a)
 		}
 	}
-	if SANKey(cur.DNSNames, curIPs) != SANKey(d.Desired.DNS, d.Desired.IPs) {
+	if e.Cfg.Profile == config.ProfileLegacyV1 {
+		// Migrated installations: v1 never reissued for address changes, and
+		// v1's address list differs slightly from 2.0's (for example it
+		// included temporary IPv6 addresses). Reissue only when the
+		// certificate lacks a name or address the host now needs, so a
+		// working certificate is kept (and Pi-hole is not restarted) after
+		// migration.
+		if missing := missingSANs(cur.DNSNames, curIPs, d.Desired.DNS, d.Desired.IPs); missing != "" {
+			d.Due, d.Reasons = true, append(d.Reasons, "certificate does not cover "+missing)
+		}
+	} else if SANKey(cur.DNSNames, curIPs) != SANKey(d.Desired.DNS, d.Desired.IPs) {
 		d.Due, d.Reasons = true, append(d.Reasons, "names or addresses changed")
 	}
 	if e.Issuer != nil && cur.IssuerSerial != pki.SerialHex(e.Issuer.Cert.SerialNumber) {
@@ -471,7 +495,7 @@ func (e *Engine) stagedUsable(c *config.Certificate, cand *state.CertState, d De
 	if cand == nil {
 		return false
 	}
-	if e.ledgerCheck(cand.KeySPKISHA256, cand.CertSHA256) != nil {
+	if e.mayReuse(cand.KeySPKISHA256, cand.CertSHA256) != nil {
 		return false
 	}
 	if !e.Now.Before(cand.NotAfter.Add(-e.Cfg.Policy.RenewBefore.Std())) {
@@ -670,7 +694,9 @@ func (e *Engine) rollbackWith(ctx context.Context, c *config.Certificate, cand, 
 	r.RolledBack = true
 	var blocked error
 	if cur != nil {
-		blocked = e.ledgerCheck(cur.KeySPKISHA256, cur.CertSHA256)
+		blocked = e.mayReuse(cur.KeySPKISHA256, cur.CertSHA256)
+	} else if e.LedgerDamaged != nil {
+		blocked = e.mayReuse("", "")
 	}
 	if blocked == nil {
 		blocked = e.snapshotCompromised(txn)
@@ -808,4 +834,20 @@ func removeSnapshot(dir string) {
 		}
 	}
 	_ = os.Remove(dir)
+}
+
+// missingSANs lists wanted names and addresses absent from the current set.
+func missingSANs(haveDNS []string, haveIPs []netip.Addr, wantDNS []string, wantIPs []netip.Addr) string {
+	var miss []string
+	for _, n := range wantDNS {
+		if !slices.Contains(haveDNS, n) {
+			miss = append(miss, n)
+		}
+	}
+	for _, a := range wantIPs {
+		if !slices.Contains(haveIPs, a) {
+			miss = append(miss, a.String())
+		}
+	}
+	return strings.Join(miss, ", ")
 }

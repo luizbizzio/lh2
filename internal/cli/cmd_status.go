@@ -16,7 +16,6 @@ import (
 
 	"github.com/luizbizzio/local-https/internal/buildinfo"
 	"github.com/luizbizzio/local-https/internal/config"
-	"github.com/luizbizzio/local-https/internal/discovery"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/pki"
 	"github.com/luizbizzio/local-https/internal/renewal"
@@ -71,7 +70,7 @@ type statusReport struct {
 func (a *App) cmdStatus(*opts) int {
 	now := a.Now()
 	r := statusReport{Version: buildinfo.Version, Hostname: a.Hostname(), Certificates: []certReport{}}
-	if addrs, err := discovery.Addresses(); err == nil {
+	if addrs, err := a.addresses(); err == nil {
 		for _, ad := range addrs {
 			r.IPs = append(r.IPs, ad.IP.String())
 		}

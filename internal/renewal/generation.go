@@ -74,7 +74,7 @@ func (e *Engine) issue(c *config.Certificate, d Desired, cur *state.CertState) (
 			spki, _ := pki.SPKIHash(k.Public())
 			kt, _ := pki.KeyTypeOf(k.Public())
 			// A key recorded as compromised is never reused.
-			if kt == d.KeyType && e.ledgerCheck(spki, "") == nil {
+			if kt == d.KeyType && e.mayReuse(spki, "") == nil {
 				key = k
 			}
 		}

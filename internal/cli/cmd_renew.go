@@ -8,17 +8,25 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/x509"
 	"errors"
+	"math/big"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/formats"
 	"github.com/luizbizzio/local-https/internal/keystore"
+	"github.com/luizbizzio/local-https/internal/ledger"
 	"github.com/luizbizzio/local-https/internal/lock"
 	"github.com/luizbizzio/local-https/internal/platform"
 	"github.com/luizbizzio/local-https/internal/renewal"
+	"github.com/luizbizzio/local-https/internal/secret"
 	"github.com/luizbizzio/local-https/internal/state"
 )
 
@@ -31,21 +39,42 @@ func (a *App) cmdRenew(o *opts) int {
 	if !a.requirePrivileged() {
 		return ExitError
 	}
+	ctx := context.Background()
+	if j := o.value("--jitter"); j != "" {
+		n, err := strconv.Atoi(j)
+		if err != nil || n < 0 || n > 3600 {
+			a.ui.Error("--jitter must be 0-3600 seconds")
+			return ExitUsage
+		}
+		if n > 0 {
+			d, _ := rand.Int(rand.Reader, big.NewInt(int64(n)))
+			time.Sleep(time.Duration(d.Int64()) * time.Second)
+		}
+	}
 	in := a.detect()
 	switch {
 	case in.kind == installNone:
 		a.ui.Error("%v", errNotInstalled)
 		return ExitError
 	case in.kind == installV1:
-		a.ui.Error("A Local HTTPS 1.x installation was found. This development build cannot renew it yet (migration arrives in Phase 2). Your v1 files were not changed.")
-		return ExitError
+		// First run of 2.0 on a v1 host (typically v1's own timer after the
+		// binary was updated): adopt the installation without changing it.
+		cfg, err := a.adoptV1(ctx, o.has("--dry-run"))
+		if err != nil {
+			a.ui.Error("%v. Your v1 files were not changed.", err)
+			return ExitError
+		}
+		if cfg == nil {
+			return ExitOK
+		}
+		in = installation{kind: installV2, cfg: cfg}
 	case in.err != nil:
 		a.ui.Error("%v", in.err)
 		return ExitError
 	}
 	cfg := in.cfg
 	if v := o.value("--domain"); v != "" {
-		domain, _, err := a.resolveDomain(context.Background(), o, "")
+		domain, _, err := a.resolveDomain(ctx, o, "")
 		if err != nil {
 			a.ui.Error("%v", err)
 			return ExitError
@@ -78,8 +107,37 @@ func (a *App) cmdRenew(o *opts) int {
 	return a.renew(cfg, only, o.has("--force-renew"), o.has("--dry-run"))
 }
 
+func (a *App) ledgerStore() ledger.Store {
+	return ledger.Store{Path: a.Paths.LedgerFile, AnchorPath: a.Paths.LedgerAnchor, Spec: a.PrivateSpec, AnchorSpec: a.PublicSpec}
+}
+
+// loadLedger loads the compromise ledger checked against both anchors. A
+// damaged ledger is reported, never silently ignored.
+func (a *App) loadLedger(st *state.State) (*ledger.Ledger, error) {
+	var head ledger.Head
+	if st.LedgerHead != nil {
+		head = ledger.Head{Count: st.LedgerHead.Count, Hash: st.LedgerHead.Hash}
+	}
+	return a.ledgerStore().Load(head)
+}
+
+// renewArgs selects what a renewal run does.
+type renewArgs struct {
+	only  []string
+	force bool
+	dry   bool
+	// skipServices writes files without reloading or verifying services
+	// (used while a service is being configured to use them).
+	skipServices bool
+}
+
 // renew runs the engine under the global lock and saves state.
 func (a *App) renew(cfg *config.Config, only []string, force, dry bool) int {
+	return a.renewOpts(cfg, renewArgs{only: only, force: force, dry: dry})
+}
+
+func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
+	only, force, dry := args.only, args.force, args.dry
 	ctx := context.Background()
 	if err := keystore.EnsureDir(a.Paths.StateDir, a.OpenDirSpec); err != nil {
 		a.ui.Error("%v", err)
@@ -102,6 +160,10 @@ func (a *App) renew(cfg *config.Config, only []string, force, dry bool) int {
 		a.ui.Error("state: %v", err)
 		return ExitError
 	}
+	led, lerr := a.loadLedger(st)
+	if lerr != nil {
+		a.ui.Warn("%v. Old keys and certificates will not be reused or restored until this is resolved (see --doctor).", lerr)
+	}
 	is, ist, err := a.store().Issuer(cfg, now, !dry)
 	if err != nil {
 		a.ui.Error("issuer: %v", err)
@@ -116,11 +178,20 @@ func (a *App) renew(cfg *config.Config, only []string, force, dry bool) int {
 		a.ui.Warn("%s", w)
 	}
 	host := a.discoverHost(ctx, cfg.Identity.Tailscale)
+	save := func() error { return st.Save(a.Paths.StateFile, a.PublicSpec) }
 	e := &renewal.Engine{
 		Paths: a.Paths, Cfg: cfg, State: st, Issuer: is, Now: now, Force: force, DryRun: dry,
 		Runner: a.Runner, Getenv: a.Getenv, Log: engineLog{a.ui},
+		Services: a.serviceBuilder(ctx, cfg), Ledger: led, LedgerDamaged: lerr, Save: save,
 		PrivateSpec: a.PrivateSpec, PublicSpec: a.PublicSpec, DirSpec: a.DirSpec,
 		OutputSpecHook: a.OutputSpecHook,
+	}
+	if dry {
+		// A dry run never writes state.
+		e.Save = nil
+	}
+	if args.skipServices {
+		e.Services = func(*config.Certificate) []deploy.Service { return nil }
 	}
 	results, err := e.Run(ctx, host, only)
 	if err != nil {
@@ -128,6 +199,7 @@ func (a *App) renew(cfg *config.Config, only []string, force, dry bool) int {
 		return ExitError
 	}
 	code := ExitOK
+	renewed := false
 	if len(cfg.Certificates) == 0 {
 		a.ui.Info("No certificates are configured yet. Add one with: local-https --add-cert <id> --out <format>:<path>")
 	}
@@ -135,6 +207,9 @@ func (a *App) renew(cfg *config.Config, only []string, force, dry bool) int {
 		d := r.Decision
 		for _, s := range d.Desired.Skipped {
 			a.ui.Warn("%s: %s", d.ID, s)
+		}
+		if r.Recovered != "" {
+			a.ui.Warn("%s: %s", d.ID, r.Recovered)
 		}
 		switch {
 		case r.Err != nil:
@@ -144,28 +219,41 @@ func (a *App) renew(cfg *config.Config, only []string, force, dry bool) int {
 			a.ui.Info("%s: would renew (%s)", d.ID, strings.Join(d.Reasons, "; "))
 		case dry:
 			a.ui.OK("%s: no renewal needed", d.ID)
-		case r.Issued:
-			a.ui.OK("%s: certificate issued (%s), expires %s", d.ID, strings.Join(d.Reasons, "; "), r.NotAfter.UTC().Format("2006-01-02"))
-		case len(r.ChangedOutputs) > 0:
-			a.ui.OK("%s: %d deployed file(s) repaired", d.ID, len(r.ChangedOutputs))
+		case r.Deferred:
+			a.ui.Info("%s: new certificate ready; %s", d.ID, r.Skipped)
+		case r.Skipped != "":
+			a.ui.Warn("%s: %s", d.ID, r.Skipped)
+		case r.Issued && r.Deployed:
+			a.ui.OK("%s: certificate issued and deployed (%s), expires %s", d.ID, strings.Join(d.Reasons, "; "), r.NotAfter.UTC().Format("2006-01-02"))
+		case r.Deployed:
+			a.ui.OK("%s: deployment repaired (%d file(s))", d.ID, len(r.ChangedOutputs))
 		default:
 			a.ui.OK("%s: still valid until %s. No renewal needed.", d.ID, r.NotAfter.UTC().Format("2006-01-02"))
 		}
+		renewed = renewed || (r.Issued && r.Deployed)
 		for _, p := range r.ChangedOutputs {
 			a.ui.Verbose("  wrote %s", p)
 		}
 		for _, rep := range r.Reports {
 			a.ui.Info("%s: %s", d.ID, rep)
 		}
+		if cs := st.Certificates[d.ID]; r.Deployed && cs != nil && cs.LastDeploy != nil && cs.LastDeploy.Interruption != "" {
+			a.ui.Info("%s: %s", d.ID, cs.LastDeploy.Interruption)
+		}
 	}
 	if dry {
 		a.ui.Info("Dry run: nothing was changed.")
 		return code
 	}
-	if err := st.Save(a.Paths.StateFile, a.PublicSpec); err != nil {
+	if lerr == nil && led != nil {
+		h := led.Head()
+		st.LedgerHead = &state.LedgerHead{Count: h.Count, Hash: h.Hash}
+	}
+	if err := save(); err != nil {
 		a.ui.Error("save state: %v", err)
 		return ExitError
 	}
+	a.writeLegacyEnv(cfg, st, renewed, now)
 	return code
 }
 
@@ -175,7 +263,7 @@ func (a *App) cmdCheck(*opts) int {
 	case in.kind == installNone:
 		a.ui.Error("%v", errNotInstalled)
 		return ExitError
-	case in.kind == installV1 || (in.cfg != nil && in.cfg.Profile == config.ProfileLegacyV1 && len(in.cfg.Certificates) == 0):
+	case in.kind == installV1:
 		return a.checkLegacy()
 	case in.err != nil:
 		a.ui.Error("%v", in.err)
@@ -244,4 +332,28 @@ func (a *App) checkLegacy() int {
 	}
 	a.ui.Println("[✓] Certificate still valid. No renewal needed.")
 	return ExitOK
+}
+
+// newPasswordReader returns a function reading a certificate's PFX
+// password the same way the renewal engine does.
+func (a *App) newPasswordReader(cfg *config.Config) func(c *config.Certificate) (secret.Value, error) {
+	e := &renewal.Engine{Paths: a.Paths, Cfg: cfg, Getenv: a.Getenv, PrivateSpec: a.PrivateSpec, DirSpec: a.DirSpec}
+	return e.PFXPassword
+}
+
+// currentLeaf returns the committed certificate of id, if any.
+func (a *App) currentLeaf(cfg *config.Config, id string) *x509.Certificate {
+	st, err := state.Load(a.Paths.StateFile)
+	if err != nil || st.Certificates[id] == nil {
+		return nil
+	}
+	b, err := keystore.ReadFileSafe(filepath.Join(a.Paths.CertDir(id), st.Certificates[id].Serial, "cert.pem"), keystore.MaxSecretFile)
+	if err != nil {
+		return nil
+	}
+	c, err := formats.ParseCertificate(b)
+	if err != nil {
+		return nil
+	}
+	return c
 }

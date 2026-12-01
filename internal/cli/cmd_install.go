@@ -35,16 +35,28 @@ func (a *App) cmdInstall(o *opts) int {
 	ctx := context.Background()
 	in := a.detect()
 	switch in.kind {
+	case installV1:
+		// v1 would say "Already installed"; 2.0 adopts the installation
+		// first (non-destructively) and then reports the same.
+		if _, err := a.adoptV1(ctx, o.has("--dry-run")); err != nil {
+			a.ui.Error("%v. Your v1 files were not changed.", err)
+			return ExitError
+		}
+		fallthrough
 	case installV2:
-		// v1 prints this and exits 0 (local-https.sh:2472-2490).
+		// v1 prints this and exits 0 (local-https.sh:2472-2490). The
+		// schedule is repaired if it is missing (for example after an
+		// uninstall that kept the keys).
 		a.ui.Println("")
 		a.ui.OK("Already installed.")
 		a.ui.KV("Config", a.Paths.ConfigFile)
-		a.ui.Println("\nUse:\n  local-https --renew\n  local-https --status\n  local-https --add-cert <id> ...")
+		if !o.has("--dry-run") {
+			if cfg, err := config.Load(a.Paths.ConfigFile); err == nil && cfg.Scheduler.Origin != "v1" {
+				a.ensureScheduler(cfg)
+			}
+		}
+		a.ui.Println("\nUse:\n  local-https --renew\n  local-https --status\n  local-https --configure\n  local-https --add-cert <id> ...")
 		return ExitOK
-	case installV1:
-		a.ui.Error("A Local HTTPS 1.x installation was found (%s). Migrating it is not available in this development build yet (Phase 2). Nothing was changed.", a.Paths.LegacyCertDir)
-		return ExitError
 	}
 
 	domain, source, err := a.resolveDomain(ctx, o, "")
@@ -154,7 +166,10 @@ func (a *App) cmdInstall(o *opts) int {
 	a.ui.Println("")
 	a.ui.Info("Next: add a certificate for a service, for example:")
 	a.ui.Println("  local-https --add-cert web --out bundle:/etc/myservice/tls.pem --owner root --mode 0640")
-	a.ui.Warn("Automatic renewal scheduling and service integrations (Pi-hole, Technitium) arrive in Phase 2 of this development build; run local-https --renew manually until then.")
+	a.ensureScheduler(cfg)
+	if code := a.configureIntegrations(context.Background(), cfg, o); code != ExitOK {
+		return code
+	}
 	a.ui.OK("Done.")
 	return ExitOK
 }
