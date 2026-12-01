@@ -478,12 +478,15 @@ func embed(args []string) error {
 	ps.WriteString("$TrustedKeys = @(\n")
 	for i, k := range keys {
 		sh.Write(pubPEM(k))
-		x, y := k.X.FillBytes(make([]byte, 32)), k.Y.FillBytes(make([]byte, 32))
+		pt, err := k.Bytes() // uncompressed point: 0x04 || X || Y
+		if err != nil || len(pt) != 65 {
+			return fmt.Errorf("key %s: cannot encode the public point", release.KeyID(k))
+		}
 		sep := ","
 		if i == len(keys)-1 {
 			sep = ""
 		}
-		fmt.Fprintf(&ps, "    '%s'%s # %s\n", base64.StdEncoding.EncodeToString(append(x, y...)), sep, release.KeyID(k))
+		fmt.Fprintf(&ps, "    '%s'%s # %s\n", base64.StdEncoding.EncodeToString(pt[1:]), sep, release.KeyID(k))
 	}
 	sh.WriteString("'\n")
 	ps.WriteString(")\n")
