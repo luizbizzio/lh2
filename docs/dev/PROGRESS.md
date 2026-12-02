@@ -94,7 +94,8 @@ both criticality variants.
 - [x] Docker image: scratch, non-root, `/data`, `run` loop, `--update` disabled; tested in CI, never pushed
 - [x] Budgets: 12 MiB per binary (CI), peak RSS under 50 MB, linux/armv6 under QEMU
 - [x] Support matrix (`docs/compatibility/support-matrix.md`)
-- [ ] Maintainer: generate and commit the release public keys; publish `lh-verify-v1`; first signed release (each needs approval)
+- [x] Maintainer: release keys generated offline on 2026-12-02 (primary `47d699dbd433a704`, backup `c5cb32e00128b9a6`); public keys committed and embedded in the installers
+- [ ] Maintainer: publish `lh-verify-v1`; first signed release (each needs approval)
 - [ ] FreeBSD CI runner (cron.d and paths are implemented but not run in CI)
 
 ## Phase 4 checklist

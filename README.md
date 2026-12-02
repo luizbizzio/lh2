@@ -34,7 +34,16 @@ irm https://github.com/luizbizzio/local-https/releases/latest/download/install.p
 The installers choose the right binary, verify the release signature before
 anything is installed (there is no option to skip it), and ask for
 administrator rights only for the final step. To download, read and verify
-first, see [docs/release/verify.md](docs/release/verify.md). A Docker image
+first, see [docs/release/verify.md](docs/release/verify.md). Releases are
+signed with one of these keys (ECDSA P-256; the ID is the start of the SHA-256
+of the public key):
+
+| Key | ID |
+|---|---|
+| primary (signs releases) | `47d699dbd433a704` |
+| backup (only to replace the primary) | `c5cb32e00128b9a6` |
+
+A Docker image
 is described in the [Dockerfile](Dockerfile).
 
 From 1.x: `sudo local-https --update` (or the installer above). Your Root CA,

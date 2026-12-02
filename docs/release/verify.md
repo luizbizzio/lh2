@@ -14,6 +14,15 @@ key (`manifest.json.sig`). The public keys that verify it are:
 Check that these copies match. A key published only next to the download
 would not prove anything.
 
+| Key | File | SHA-256 of the public key (DER) |
+|---|---|---|
+| primary | `primary.pub.pem` | `47d699dbd433a70451fe9befb71cf0ef0a46008fa899cda2d35757219540af18` |
+| backup | `backup.pub.pem` | `c5cb32e00128b9a60672dabbc2b8c781a9e8eb4f380f1664b290229ae681c81d` |
+
+To compute it for a key file: `openssl pkey -pubin -in primary.pub.pem -outform DER | sha256sum`.
+The first 16 hex characters are the key ID that `install.ps1` lists and the
+tools print.
+
 ## 1. Check the signature of the manifest
 
 With OpenSSL or LibreSSL (Linux, macOS, FreeBSD):
