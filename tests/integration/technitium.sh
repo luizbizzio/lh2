@@ -13,8 +13,10 @@ BIN=${1:?path to local-https binary}
 
 step "Install Technitium DNS Server"
 free_port_53
-curl -fsSL https://download.technitium.com/dns/install.sh -o /tmp/technitium-install.sh
-sudo bash /tmp/technitium-install.sh
+# Both steps download from Technitium's servers, which have been slow at
+# times: bounded and timed so a stall is visible in the log.
+timed 120 "download the Technitium installer" curl -fsSL --retry 2 --max-time 60 https://download.technitium.com/dns/install.sh -o /tmp/technitium-install.sh
+timed_root 900 "Technitium installer (downloads .NET and the server)" bash /tmp/technitium-install.sh
 wait_for curl -fsS http://127.0.0.1:5380/ || fail "Technitium web service did not start"
 systemctl show -p User,ExecStart dns.service
 login=$(curl -fsS -X POST http://127.0.0.1:5380/api/user/login -d 'user=admin&pass=admin&includeInfo=false')

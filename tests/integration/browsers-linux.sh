@@ -7,6 +7,11 @@
 # Firefox and WebKit. The throwaway test root is trusted only on this
 # disposable VM (NSS database for Chromium, a Firefox profile, the system
 # store for WebKit).
+#
+# The browsers run in the official Playwright image (pinned by digest), which
+# ships their system packages: installing those with apt on the runner took
+# from 3 to more than 25 minutes, depending on the Ubuntu mirror. The VM still
+# provides the names, addresses, trust stores and the test server.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 NCTEST=${1:?path to the nctest server binary}
@@ -35,20 +40,26 @@ certutil -d "sql:$FFPROFILE" -A -t "C,," -n local-https-nc-test -i "$WORK/root.p
 sudo cp "$WORK/root.pem" /usr/local/share/ca-certificates/local-https-nc-test.crt
 sudo update-ca-certificates >/dev/null
 
-step "Install the browsers and their system packages"
-cd "$(dirname "$0")/../browser"
-# These used to be one silent "npx playwright install --with-deps" that once
-# took 25 minutes in apt. Now each part is bounded and logged.
-timed 180 "npm ci" npm ci --no-audit --no-fund
-timed 600 "browser downloads (Playwright CDN)" npx playwright install chromium firefox webkit
-timed_root 900 "browser system packages (apt)" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
-  node_modules/.bin/playwright install-deps chromium firefox webkit
+step "Browsers from the official Playwright image (no apt)"
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
+IMAGE=mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+timed 600 "docker pull (Playwright image)" docker pull -q "$IMAGE"
+# Host network (the test server, 192.168.250.1 on lo), the VM's /etc/hosts,
+# and the VM's NSS database for Chromium. WebKit uses the container's system
+# store, so the test root is added there too, inside the throwaway container.
+# shellcheck disable=SC2016 # $0 and $@ are expanded by the container's sh
+run_args=(run --rm --network host --ipc=host -e HOME=/root
+  -v /etc/hosts:/etc/hosts:ro -v "$HOME/.pki:/root/.pki"
+  -v "$REPO:$REPO" -v "$WORK:$WORK" -w "$REPO/tests/browser" "$IMAGE"
+  sh -c 'cp "$0" /usr/local/share/ca-certificates/local-https-nc-test.crt && update-ca-certificates >/dev/null && exec "$@"'
+  "$WORK/root.pem")
+timed 300 "npm ci (in the image)" docker "${run_args[@]}" npm ci --no-audit --no-fund
 
 step "Run browsers"
 status=0
-timed 300 "chromium" node nc.mjs chromium | tee -a "$WORK/results.jsonl" || status=1
-timed 300 "firefox" node nc.mjs firefox --profile "$FFPROFILE" | tee -a "$WORK/results.jsonl" || status=1
-timed 300 "webkit" node nc.mjs webkit | tee -a "$WORK/results.jsonl" || status=1
+timed 300 "chromium" docker "${run_args[@]}" node nc.mjs chromium | tee -a "$WORK/results.jsonl" || status=1
+timed 300 "firefox" docker "${run_args[@]}" node nc.mjs firefox --profile "$FFPROFILE" | tee -a "$WORK/results.jsonl" || status=1
+timed 300 "webkit" docker "${run_args[@]}" node nc.mjs webkit | tee -a "$WORK/results.jsonl" || status=1
 cp "$WORK/results.jsonl" "${RESULTS_OUT:-/tmp}/browser-results-linux.jsonl"
 [ "$status" = 0 ] || fail "a browser did not behave as expected (see JSON lines above)"
 echo "PASS: Linux browsers"
