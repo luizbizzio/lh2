@@ -285,7 +285,11 @@ func (a *App) cmdRotatePFXPass(o *opts) int {
 				a.ui.Error("Could not put the previous PFX password back (%v); the new one is in %s.", err, path)
 				return ExitError
 			}
-			a.renewOpts(cfg, renewArgs{only: []string{id}, skipServices: feedsTech})
+			skip := config.Kind("")
+			if feedsTech {
+				skip = config.KindTechnitium
+			}
+			a.renewOpts(cfg, renewArgs{only: []string{id}, skipKind: skip})
 			a.ui.Warn("The previous PFX password and PFX were put back.")
 		}
 		return ExitError

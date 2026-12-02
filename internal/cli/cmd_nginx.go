@@ -59,7 +59,7 @@ func (a *App) configureNginx(ctx context.Context, cfg *config.Config, svcs platf
 			return ExitError
 		}
 		// Nginx does not use the files yet: write them without reloading.
-		if code := a.renewOpts(cfg, renewArgs{only: []string{id}, skipServices: true}); code != ExitOK {
+		if code := a.renewOpts(cfg, renewArgs{only: []string{id}, skipKind: config.KindNginx}); code != ExitOK {
 			return code
 		}
 		c = cfg.Find(id)

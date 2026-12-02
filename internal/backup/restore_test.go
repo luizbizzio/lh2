@@ -205,3 +205,44 @@ func TestRecoverRejectsJournalOutsideSnapshots(t *testing.T) {
 		t.Fatal("a journal pointing outside the snapshot directory must be refused")
 	}
 }
+
+// R16-01, Review 127: an intermediate key without its certificate, or a
+// pair of a line whose pointer is missing that is recorded as compromised,
+// is never restored by the generic file loop.
+func TestPlanRestoreChecksEveryCAKey(t *testing.T) {
+	p, a := realHost(t)
+	root, _, err := RootFromArchive(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphanKey, _ := pki.GenerateKey(pki.KeyECDSAP256)
+	kb, _ := formats.EncodePrivateKeyPEM(orphanKey)
+	a.Files["ca/intermediate-00aa.key"] = kb
+	// A compatibility pair without its pointer, whose key is recorded.
+	ck, _ := pki.GenerateKey(pki.KeyECDSAP256)
+	ckb, _ := formats.EncodePrivateKeyPEM(ck)
+	cc, err := pki.CreateRoot(ck, pki.RootParams{CommonName: "compat", Now: time.Now(), Validity: 24 * time.Hour, MaxPathLen: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Files["ca/compat-intermediate-00bb.key"] = ckb
+	a.Files["ca/compat-intermediate-00bb.crt"] = formats.EncodeCertificatesPEM(cc)
+	led := ledger.New()
+	spki, _ := pki.SPKIHash(ck.Public())
+	if err := led.Append(ledger.Record{Kind: ledger.KindIntermediate, SPKISHA256: spki, Reason: "test"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanRestore(a, led, root, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range plan.Files {
+		switch f.Slot {
+		case "ca/intermediate-00aa.key", "ca/compat-intermediate-00bb.key", "ca/compat-intermediate-00bb.crt":
+			t.Errorf("%s must not be restored", f.Slot)
+		}
+	}
+	if len(plan.Skipped) < 2 {
+		t.Fatalf("skipped material must be reported: %v", plan.Skipped)
+	}
+}

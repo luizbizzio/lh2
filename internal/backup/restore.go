@@ -209,6 +209,7 @@ func PlanRestore(a *Archive, hostLedger *ledger.Ledger, hostRoot *x509.Certifica
 			return nil, err
 		}
 	}
+	planCAKeys(a, plan, skip)
 	planGenerations(a, plan, skip)
 	for _, n := range legacyOutputs {
 		if _, ok := a.Files["legacy/"+n]; ok {
@@ -304,6 +305,43 @@ func planIntermediates(a *Archive, plan *RestorePlan, skip map[string]bool, line
 		return fmt.Errorf("backup is damaged: the current %s is missing", name)
 	}
 	return nil
+}
+
+// planCAKeys checks every intermediate key in the archive, whatever its
+// line or profile: a key without its certificate (left by an interrupted
+// creation) or a pair that is unreadable, not from this root or recorded as
+// compromised is never restored by the generic file loop (R16-01,
+// Review 127). The current intermediates were already checked by
+// planIntermediates, which refuses the whole restore if they are bad.
+func planCAKeys(a *Archive, plan *RestorePlan, skip map[string]bool) {
+	for slot, kb := range a.Files {
+		if skip[slot] || !reInter.MatchString(slot) || !strings.HasSuffix(slot, ".key") {
+			continue
+		}
+		certSlot := strings.TrimSuffix(slot, ".key") + ".crt"
+		reason := ""
+		cb, ok := a.Files[certSlot]
+		if !ok {
+			reason = "a private key without its certificate"
+		} else if c, err := formats.ParseCertificate(cb); err != nil {
+			reason = "unreadable certificate"
+		} else if k, err := formats.ParsePrivateKeyPEM(kb); err != nil {
+			reason = "unreadable key"
+		} else if !pki.PublicKeysEqual(c.PublicKey, k.Public()) {
+			reason = "key does not match its certificate"
+		} else if plan.Root != nil && c.CheckSignatureFrom(plan.Root) != nil {
+			reason = "not issued by this Root CA"
+		} else if err := CheckCert(plan.Ledger, c); err != nil {
+			reason = err.Error()
+		} else if err := checkKey(plan.Ledger, k); err != nil {
+			reason = err.Error()
+		}
+		if reason == "" {
+			continue
+		}
+		skip[slot], skip[certSlot] = true, true
+		plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s: %s", strings.TrimPrefix(slot, "ca/"), reason))
+	}
 }
 
 // planGenerations leaves out leaf generations that are compromised or

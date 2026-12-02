@@ -536,7 +536,7 @@ func (a *App) technitiumLogin(ctx context.Context, cfg *config.Config, tech tech
 // applyTechnitiumTLS writes the PFX of id and points Technitium at it.
 func (a *App) applyTechnitiumTLS(ctx context.Context, cfg *config.Config, id string, sess *technitium.Session) int {
 	// Write the PFX first: Technitium validates the file when settings change.
-	if code := a.renewOpts(cfg, renewArgs{only: []string{id}, skipServices: true}); code != ExitOK {
+	if code := a.renewOpts(cfg, renewArgs{only: []string{id}, skipKind: config.KindTechnitium}); code != ExitOK {
 		return code
 	}
 	c := cfg.Find(id)

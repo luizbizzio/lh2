@@ -180,6 +180,9 @@ func writeFileAtomic(path string, data []byte, spec FileSpec) error {
 	return syncDir(dir)
 }
 
+// syncParent makes a new directory entry durable.
+func syncParent(dir string) error { return syncDir(dir) }
+
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {

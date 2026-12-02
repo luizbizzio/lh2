@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,6 +54,20 @@ func (a *App) cmdRenew(o *opts) int {
 		if n > 0 {
 			d, _ := rand.Int(rand.Reader, big.NewInt(int64(n)))
 			time.Sleep(time.Duration(d.Int64()) * time.Second)
+		}
+	}
+	// A half-finished restore leaves files (even config.json) mixed: roll
+	// it back before reading anything (R9-03).
+	if _, err := os.Lstat(backup.JournalPath(a.Paths)); err == nil && !o.has("--dry-run") {
+		if code := a.withLock(func() int {
+			if _, err := backup.RecoverInterrupted(a.Paths, a.restoreApplyOptions()); err != nil {
+				a.ui.Error("An interrupted restore could not be rolled back: %v. Nothing was renewed.", err)
+				return ExitError
+			}
+			a.ui.Warn("An interrupted restore was rolled back first.")
+			return ExitOK
+		}); code != ExitOK {
+			return code
 		}
 	}
 	in := a.detect()
@@ -141,9 +156,11 @@ type renewArgs struct {
 	only  []string
 	force bool
 	dry   bool
-	// skipServices writes files without reloading or verifying services
-	// (used while a service is being configured to use them).
-	skipServices bool
+	// skipKind is the integration being configured to use the files: it is
+	// not reloaded or verified yet. Other services sharing the certificate
+	// (a migrated v1 certificate can feed Pi-hole and Technitium) still are
+	// (R83-01).
+	skipKind config.Kind
 }
 
 // renew runs the engine under the global lock and saves state.
@@ -158,16 +175,31 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 		a.ui.Error("%v", err)
 		return ExitError
 	}
-	l, err := lock.Acquire(a.Paths.LockFile)
-	if errors.Is(err, lock.ErrLocked) {
-		a.ui.Warn("Another local-https run is in progress; nothing to do.")
-		return ExitOK
+	if !a.lockHeld {
+		l, err := lock.Acquire(a.Paths.LockFile)
+		if errors.Is(err, lock.ErrLocked) {
+			// Only a standalone --renew gets here (every other command holds
+			// the lock already): a scheduled run that overlaps exits quietly.
+			a.ui.Warn("Another local-https run is in progress; nothing to do.")
+			return ExitOK
+		}
+		if err != nil {
+			a.ui.Error("%v", err)
+			return ExitError
+		}
+		a.lockHeld = true
+		defer func() { a.lockHeld = false; l.Release() }()
 	}
-	if err != nil {
-		a.ui.Error("%v", err)
-		return ExitError
+	// An interrupted restore is rolled back before anything else touches
+	// the files it was replacing (R9-03).
+	if !dry {
+		if rolled, err := backup.RecoverInterrupted(a.Paths, a.restoreApplyOptions()); err != nil {
+			a.ui.Error("An interrupted restore could not be rolled back: %v. Nothing was renewed.", err)
+			return ExitError
+		} else if rolled {
+			a.ui.Warn("An interrupted restore was rolled back first.")
+		}
 	}
-	defer l.Release()
 
 	now := a.Now()
 	st, err := state.LoadOrNew(a.Paths.StateFile, now)
@@ -241,8 +273,8 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 		// A dry run never writes state.
 		e.Save = nil
 	}
-	if args.skipServices {
-		e.Services = func(*config.Certificate) []deploy.Service { return nil }
+	if args.skipKind != "" {
+		e.Services = withoutKind(e.Services, args.skipKind)
 	}
 	results, err := e.Run(ctx, host, only)
 	if err != nil {
@@ -307,6 +339,19 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 	}
 	a.writeLegacyEnv(cfg, st, renewed, now)
 	return code
+}
+
+// withoutKind builds the services of a certificate except those of kind
+// skip (R83-01): a certificate that also feeds other services keeps them.
+func withoutKind(build func(*config.Certificate) []deploy.Service, skip config.Kind) func(*config.Certificate) []deploy.Service {
+	return func(c *config.Certificate) []deploy.Service {
+		if c.Kind == skip {
+			return nil
+		}
+		cc := *c
+		cc.Services = slices.DeleteFunc(slices.Clone(c.Services), func(k config.Kind) bool { return k == skip })
+		return build(&cc)
+	}
 }
 
 func (a *App) cmdCheck(*opts) int {

@@ -427,3 +427,30 @@ func TestIncompleteRollbackKeepsRecoveryData(t *testing.T) {
 		t.Fatalf("the previous files must be back: %+v", r)
 	}
 }
+
+// R13-02: a deployment interrupted after its files were in place is not
+// committed when its candidate was recorded as compromised meanwhile; it is
+// rolled back, and a fresh certificate is issued.
+func TestRecoveryDoesNotCommitCompromisedCandidate(t *testing.T) {
+	tf := newTx(t)
+	tf.run(t, t0)
+	crashPoint = func(p string) bool { return p == "after-apply" }
+	r := tf.run(t, t0.Add(21*24*time.Hour))
+	crashPoint = nil
+	if !errors.Is(r.Err, errSimulatedCrash) {
+		t.Fatalf("crash not simulated: %+v", r)
+	}
+	cand := tf.st.Journal["web"].Candidate
+	if err := tf.led.Append(ledger.Record{Kind: ledger.KindLeafKey, SPKISHA256: cand.KeySPKISHA256, Reason: "test"}, t0); err != nil {
+		t.Fatal(err)
+	}
+	tf.svc.load()
+	r = tf.run(t, t0.Add(21*24*time.Hour+time.Minute))
+	cur := tf.st.Certificates["web"]
+	if cur.Serial == cand.Serial || cur.KeySPKISHA256 == cand.KeySPKISHA256 {
+		t.Fatalf("the compromised candidate was committed: %+v", r)
+	}
+	if !strings.Contains(r.Recovered, "rolled back") {
+		t.Fatalf("the interrupted deployment must be rolled back: %+v", r)
+	}
+}

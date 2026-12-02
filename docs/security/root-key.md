@@ -54,7 +54,8 @@ sudo local-https --backup-root
 `local-https --backup` makes a full backup (configuration, state, CA, service
 keys, compromise ledger). By default it **includes** the root key when the key
 is on the host, so the backup can rebuild everything; `--exclude-root` leaves it
-out. Treat a full backup like the root key itself.
+out (both root keys while a move to the new hierarchy is prepared). Treat a full
+backup like the root key itself.
 
 ## Offline root (new installations)
 
@@ -99,13 +100,17 @@ sudo local-https --recover --root
   ledger. Recorded material is never restored from any backup and never
   reinstated by a rollback. There is no override.
 - A new Root CA is created, and every certificate is reissued and deployed.
+- If the recovery stops halfway (power loss), run the same command again: it
+  finishes the recovery, and the old root stays recorded.
 - **You must install the new root on every device and remove the old one.**
   Until the old root is removed from a device, whoever has the old key can
   still create certificates that device trusts. Local HTTPS cannot do this for
   you.
 
-Other recoveries: `--recover --cert ID` (one service key), `--recover --all`,
-`--recover --intermediate`.
+Other recoveries: `--recover --cert ID` (one service key), `--recover --all`
+(every service key, including the keys of certificates removed with
+`--remove-cert`, which stay on disk), `--recover --intermediate` (every
+certificate the old intermediate signed is reissued, even with `--cert`).
 
 ## Limits you should know
 

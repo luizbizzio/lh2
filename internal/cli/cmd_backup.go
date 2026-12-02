@@ -38,8 +38,12 @@ import (
 // minPassphrase is enforced by backup.Write as well.
 const minPassphrase = 12
 
-// withLock runs fn while holding the global lock.
+// withLock runs fn while holding the global lock (at once if this process
+// already holds it).
 func (a *App) withLock(fn func() int) int {
+	if a.lockHeld {
+		return fn()
+	}
 	if err := keystore.EnsureDir(a.Paths.StateDir, a.OpenDirSpec); err != nil {
 		a.ui.Error("%v", err)
 		return ExitError
@@ -53,7 +57,8 @@ func (a *App) withLock(fn func() int) int {
 		a.ui.Error("%v", err)
 		return ExitError
 	}
-	defer l.Release()
+	a.lockHeld = true
+	defer func() { a.lockHeld = false; l.Release() }()
 	return fn()
 }
 
@@ -277,10 +282,13 @@ func (a *App) cmdBackup(o *opts) int {
 			return ExitError
 		}
 		if o.has("--exclude-root") {
-			_, keySlot := rootSlotNames(cfg.Profile)
+			// Every root private key is left out, of both hierarchies: a
+			// move to the new hierarchy in progress has two (R16-02).
+			_, legacyKey := rootSlotNames(config.ProfileLegacyV1)
+			_, stdKey := rootSlotNames(config.ProfileStandard)
 			kept := slots[:0]
 			for _, s := range slots {
-				if s != keySlot {
+				if s != legacyKey && s != stdKey {
 					kept = append(kept, s)
 				}
 			}

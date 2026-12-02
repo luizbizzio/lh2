@@ -214,3 +214,7 @@ func FileMeta(path string) (mode uint32, uid, gid int, err error) {
 	}
 	return uint32(fi.Mode().Perm()), -1, -1, nil
 }
+
+// syncParent is a no-op: NTFS journals directory changes, and Windows has
+// no portable way to flush a directory handle.
+func syncParent(string) error { return nil }

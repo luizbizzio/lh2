@@ -9,7 +9,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/luizbizzio/local-https/internal/config"
@@ -363,6 +365,20 @@ func (a *App) cmdRemoveCert(o *opts) int {
 		return ExitError
 	}
 	outs := cfg.Certificates[idx].Outputs
+	// A deployment of this certificate that was interrupted must finish or
+	// roll back first: removing the definition would leave its journal to a
+	// later certificate with the same ID (R56-01).
+	st, serr := state.Load(a.Paths.StateFile)
+	if serr != nil && !errors.Is(serr, os.ErrNotExist) {
+		a.ui.Error("state: %v", serr)
+		return ExitError
+	}
+	if st != nil {
+		if txn := st.Journal[id]; txn != nil && txn.Phase != state.PhaseStaged {
+			a.ui.Error("A deployment of %q was interrupted; run local-https --renew first so it is finished or rolled back. Nothing was changed.", id)
+			return ExitError
+		}
+	}
 	cfg.Certificates = append(cfg.Certificates[:idx], cfg.Certificates[idx+1:]...)
 	if o.has("--dry-run") {
 		a.ui.Info("Dry run: would stop managing %q.", id)
@@ -372,10 +388,16 @@ func (a *App) cmdRemoveCert(o *opts) int {
 		a.ui.Error("save config: %v", err)
 		return ExitError
 	}
-	if st, err := state.Load(a.Paths.StateFile); err == nil {
+	if st != nil {
+		// Its state goes with it: the committed certificate record, a
+		// staged candidate that was never deployed, and its failure backoff.
 		delete(st.Certificates, id)
+		delete(st.Journal, id)
+		delete(st.Failures, id)
 		st.AddEvent(a.Now(), "removed", id, "certificate no longer managed")
-		_ = st.Save(a.Paths.StateFile, a.PublicSpec)
+		if err := st.Save(a.Paths.StateFile, a.PublicSpec); err != nil {
+			a.ui.Warn("save state: %v", err)
+		}
 	}
 	a.ui.OK("Stopped managing %q. No files were deleted.", id)
 	for _, out := range outs {

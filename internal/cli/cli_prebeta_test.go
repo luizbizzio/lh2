@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/formats"
 	"github.com/luizbizzio/local-https/internal/ledger"
 	"github.com/luizbizzio/local-https/internal/lock"
@@ -429,5 +430,229 @@ func TestSchedulerRepairAndFailure(t *testing.T) {
 	h2.sched = func(context.Context) (string, error) { return "", errors.New("no systemd and no cron") }
 	if code, _, errOut := h2.run("--install", "--domain", "home.lan"); code == ExitOK || !strings.Contains(errOut, "NOT set up") {
 		t.Fatalf("--install without a schedule must fail visibly: %d %s", code, errOut)
+	}
+}
+
+// R8-01, R2-04: commands that change state wait for nobody: while another
+// run holds the global lock they refuse and change nothing; nested
+// operations (a command that renews) do not deadlock on their own lock.
+func TestMutatingCommandsTakeTheLock(t *testing.T) {
+	h := newHarness(t)
+	installedWithCert(t, h)
+	cfgBefore := mustReadT(t, h.paths.ConfigFile)
+	l, err := lock.Acquire(h.paths.LockFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--add-cert", "api", "--out", "bundle:" + filepath.Join(h.root, "svc", "api.pem"), "--ip", "192.168.1.30"},
+		{"--remove-cert", "web"},
+		{"--configure", "--domain", "other.lan"},
+		{"--update", "--yes"},
+	} {
+		if code, _, errOut := h.run(args...); code == ExitOK || !strings.Contains(errOut, "in progress") {
+			t.Errorf("%v must refuse while the lock is held: %d %s", args, code, errOut)
+		}
+	}
+	l.Release()
+	if !bytes.Equal(cfgBefore, mustReadT(t, h.paths.ConfigFile)) {
+		t.Fatal("a refused command changed the configuration")
+	}
+	// add-cert issues and deploys (a nested renewal) under the same lock.
+	if code, o, e := h.run("--add-cert", "api", "--out", "bundle:"+filepath.Join(h.root, "svc", "api.pem"), "--ip", "192.168.1.30"); code != ExitOK {
+		t.Fatalf("add-cert with the lock free: %s %s", o, e)
+	}
+}
+
+// R17-01: replacing the intermediate reissues every certificate it signed,
+// also when --cert names only some of them.
+func TestIntermediateRecoveryReissuesEveryCertificate(t *testing.T) {
+	h := newHarness(t)
+	installedWithCert(t, h)
+	if code, o, e := h.run("--add-cert", "api", "--out", "bundle:"+filepath.Join(h.root, "svc", "api.pem"), "--ip", "192.168.1.30"); code != ExitOK {
+		t.Fatalf("add-cert: %s %s", o, e)
+	}
+	before, err := state.Load(h.paths.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(time.Hour)
+	if code, o, e := h.run("--recover", "--intermediate", "--cert", "web", "--yes"); code != ExitOK {
+		t.Fatalf("recover: %s %s", o, e)
+	}
+	after, err := state.Load(h.paths.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"web", "api"} {
+		if after.Certificates[id].Serial == before.Certificates[id].Serial {
+			t.Errorf("%s still uses a certificate from the replaced intermediate", id)
+		}
+	}
+}
+
+// R56-01: a certificate with an interrupted deployment cannot be removed
+// until it is resolved; removing one drops its journal and failure state,
+// so a new certificate with the same ID starts clean.
+func TestRemoveCertWithPendingState(t *testing.T) {
+	h := newHarness(t)
+	installedWithCert(t, h)
+	st, err := state.Load(h.paths.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := st.Certificates["web"]
+	st.Journal = map[string]*state.Txn{"web": {Phase: state.PhaseApplying, Candidate: cur}}
+	st.Failures = map[string]*state.Failure{"web": {Count: 3, LastError: "old failure"}}
+	save := func() {
+		if err := st.Save(h.paths.StateFile, h.app(new(bytes.Buffer), new(bytes.Buffer)).PublicSpec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	if code, _, errOut := h.run("--remove-cert", "web"); code == ExitOK || !strings.Contains(errOut, "interrupted") {
+		t.Fatalf("remove-cert with an interrupted deployment: %d %s", code, errOut)
+	}
+	st.Journal["web"].Phase = state.PhaseStaged
+	save()
+	if code, o, e := h.run("--remove-cert", "web"); code != ExitOK {
+		t.Fatalf("remove-cert: %s %s", o, e)
+	}
+	after, err := state.Load(h.paths.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Journal["web"] != nil || after.Failures["web"] != nil || after.Certificates["web"] != nil {
+		t.Fatal("the removed certificate's state must not be left for a new one")
+	}
+}
+
+// R16-02: --exclude-root leaves out the root keys of both hierarchies
+// while a move to the new hierarchy is prepared.
+func TestBackupExcludeRootCoversBothHierarchies(t *testing.T) {
+	h, _ := adoptedV1(t)
+	h.withFakeScheduler()
+	if code, o, e := h.run("--new-hierarchy"); code != ExitOK {
+		t.Fatalf("prepare: %s %s", o, e)
+	}
+	pf := passFile(t, h, "correct horse battery staple")
+	out := filepath.Join(h.root, "noroot.age")
+	code, o, e := h.run("--backup", "--out", out, "--passphrase-file", pf, "--exclude-root")
+	if code != ExitOK {
+		t.Fatalf("backup: %s %s", o, e)
+	}
+	ar, _, err := readArchive(out, secret.FromString("correct horse battery staple"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ar.Wipe()
+	for _, slot := range []string{"ca/root.key", "legacy/" + platform.LegacyRootKey} {
+		if _, ok := ar.Files[slot]; ok {
+			t.Errorf("--exclude-root kept %s", slot)
+		}
+	}
+	if strings.Contains(o, "contains the Root CA private key") {
+		t.Fatal("the backup must not claim to hold a root key")
+	}
+}
+
+// R18-05: --recover --all records the keys of a certificate removed with
+// --remove-cert (they stay on disk), so a backup holding them is refused.
+func TestRecoverAllRecordsRemovedCertificates(t *testing.T) {
+	h := newHarness(t)
+	installedWithCert(t, h)
+	if code, o, e := h.run("--add-cert", "old", "--out", "bundle:"+filepath.Join(h.root, "svc", "old.pem"), "--ip", "192.168.1.40"); code != ExitOK {
+		t.Fatalf("add-cert: %s %s", o, e)
+	}
+	st, err := state.Load(h.paths.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSPKI := st.Certificates["old"].KeySPKISHA256
+	if code, o, e := h.run("--remove-cert", "old"); code != ExitOK {
+		t.Fatalf("remove-cert: %s %s", o, e)
+	}
+	if code, o, e := h.run("--recover", "--all", "--yes"); code != ExitOK {
+		t.Fatalf("recover --all: %s %s", o, e)
+	}
+	led, err := ledger.Load(h.paths.LedgerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := led.Check(oldSPKI, ""); !errors.Is(err, ledger.ErrCompromised) {
+		t.Fatal("the removed certificate's key must be recorded by --recover --all")
+	}
+}
+
+// R83-01: configuring Technitium for a shared v1 certificate skips only
+// Technitium; Pi-hole, which uses the same files, is still reloaded and
+// checked.
+func TestWithoutKindKeepsOtherServices(t *testing.T) {
+	var got []config.Kind
+	build := func(c *config.Certificate) []deploy.Service {
+		got = append([]config.Kind(nil), serviceKinds(c)...)
+		return nil
+	}
+	shared := &config.Certificate{ID: "legacy", Kind: config.KindLegacyV1, Services: []config.Kind{config.KindPiholeFTL, config.KindTechnitium}}
+	withoutKind(build, config.KindTechnitium)(shared)
+	if len(got) != 1 || got[0] != config.KindPiholeFTL {
+		t.Fatalf("services kept: %v, want only Pi-hole", got)
+	}
+	if len(shared.Services) != 2 {
+		t.Fatal("the configuration itself must not change")
+	}
+	got = nil
+	withoutKind(build, config.KindTechnitium)(&config.Certificate{ID: "technitium", Kind: config.KindTechnitium})
+	if got != nil {
+		t.Fatal("the service being configured is skipped")
+	}
+}
+
+// R17-02: a root recovery interrupted after the old CA was retired (no
+// root left) can be finished by running it again; the old root stays
+// recorded and is never used.
+func TestInterruptedRootRecoveryResumes(t *testing.T) {
+	h := newHarness(t)
+	installedWithCert(t, h)
+	a := h.app(new(bytes.Buffer), new(bytes.Buffer))
+	a.setupUI(nil)
+	store := a.store()
+	cfg, err := config.Load(h.paths.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldRoot, err := store.LoadRoot(cfg.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the first run did before it stopped: record, then retire.
+	st, _ := state.Load(h.paths.StateFile)
+	led, err := a.loadLedger(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := store.RootMaterial(cfg.Profile)
+	if err := led.Append(ledger.Record{Kind: ledger.KindRoot, SPKISHA256: m.SPKISHA256, CertSHA256: m.CertSHA256, Reason: "test"}, h.now); err != nil {
+		t.Fatal(err)
+	}
+	hd, err := a.ledgerStore().Save(led)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.LedgerHead = &state.LedgerHead{Count: hd.Count, Hash: hd.Hash}
+	if err := st.Save(h.paths.StateFile, a.PublicSpec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RetireStandardHierarchy(h.now); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(time.Minute)
+	code, o, e := h.run("--recover", "--root", "--yes")
+	if code != ExitOK || !strings.Contains(o+e, "interrupted") {
+		t.Fatalf("resumed root recovery: %d %s %s", code, o, e)
+	}
+	newRoot, err := store.LoadRoot(cfg.Profile)
+	if err != nil || newRoot.Equal(oldRoot) {
+		t.Fatalf("a new root must exist: %v", err)
 	}
 }

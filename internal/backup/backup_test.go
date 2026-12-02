@@ -15,6 +15,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -173,4 +174,24 @@ func TestDestinationAllowlist(t *testing.T) {
 		}
 	}
 	_ = os.Remove
+}
+
+// R16-05: an unreadable directory fails the collection instead of being
+// silently left out of a backup that is then called verified.
+func TestCollectReportsUnreadableDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions and a non-root user")
+	}
+	p := host(t)
+	certs := filepath.Join(p.PrivateDir, "certs")
+	if err := os.MkdirAll(filepath.Join(certs, "web"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(certs, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(certs, 0o700) })
+	if _, err := Collect(p, KindFull); err == nil {
+		t.Fatal("an unreadable directory must fail the collection")
+	}
 }

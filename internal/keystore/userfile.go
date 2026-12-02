@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/luizbizzio/local-https/internal/ids"
 )
@@ -51,5 +52,14 @@ func CreateNewFile(path string, data []byte, uid, gid int) (err error) {
 	if _, err := f.Write(data); err != nil {
 		return err
 	}
-	return f.Sync()
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	// The new directory entry must survive a power cut too: a verified
+	// root backup may be the only copy once the root key is removed
+	// (R115-01).
+	return syncParentFn(filepath.Dir(path))
 }
+
+// syncParentFn is replaced by tests.
+var syncParentFn = syncParent

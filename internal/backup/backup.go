@@ -129,20 +129,38 @@ func IsSecret(slot string) bool {
 		strings.HasSuffix(slot, ".pfx") || slot == "legacy/server.pem"
 }
 
-// Collect lists the slots that exist on this host for kind.
+// Collect lists the slots that exist on this host for kind. A file or
+// directory that is absent is simply not backed up; any other error (no
+// permission, I/O error) fails the collection, so a backup is never
+// described as complete while it silently lacks files (R16-05).
 func Collect(p platform.Paths, kind Kind) ([]string, error) {
 	var slots []string
+	var errs []error
 	seen := map[string]bool{}
 	add := func(slot string) {
 		if seen[slot] {
 			return
 		}
 		seen[slot] = true
-		if d, err := Destination(p, slot); err == nil {
-			if fi, err := os.Lstat(d); err == nil && fi.Mode().IsRegular() {
-				slots = append(slots, slot)
-			}
+		d, err := Destination(p, slot)
+		if err != nil {
+			return
 		}
+		fi, err := os.Lstat(d)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			errs = append(errs, err)
+		case fi.Mode().IsRegular():
+			slots = append(slots, slot)
+		}
+	}
+	readDir := func(dir string) []os.DirEntry {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+		return entries
 	}
 	if kind == KindRoot {
 		for _, s := range []string{"ca/root.crt", "ca/root.key", "legacy/" + platform.LegacyRootCert, "legacy/" + platform.LegacyRootKey} {
@@ -156,26 +174,22 @@ func Collect(p platform.Paths, kind Kind) ([]string, error) {
 	for _, n := range v1Files {
 		add("legacy/" + n)
 	}
-	if entries, err := os.ReadDir(p.CADir); err == nil {
-		for _, e := range entries {
-			add("ca/" + e.Name())
-		}
+	for _, e := range readDir(p.CADir) {
+		add("ca/" + e.Name())
 	}
 	certs := filepath.Join(p.PrivateDir, "certs")
-	if ids, err := os.ReadDir(certs); err == nil {
-		for _, id := range ids {
-			gens, _ := os.ReadDir(filepath.Join(certs, id.Name()))
-			for _, g := range gens {
-				for _, f := range []string{"key.pem", "cert.pem", "chain.pem"} {
-					add("private/certs/" + id.Name() + "/" + g.Name() + "/" + f)
-				}
+	for _, id := range readDir(certs) {
+		for _, g := range readDir(filepath.Join(certs, id.Name())) {
+			for _, f := range []string{"key.pem", "cert.pem", "chain.pem"} {
+				add("private/certs/" + id.Name() + "/" + g.Name() + "/" + f)
 			}
 		}
 	}
-	if secrets, err := os.ReadDir(filepath.Join(p.PrivateDir, "secrets")); err == nil {
-		for _, s := range secrets {
-			add("private/secrets/" + s.Name())
-		}
+	for _, s := range readDir(filepath.Join(p.PrivateDir, "secrets")) {
+		add("private/secrets/" + s.Name())
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, fmt.Errorf("cannot read everything to back up: %w", err)
 	}
 	sort.Strings(slots)
 	return slots, nil

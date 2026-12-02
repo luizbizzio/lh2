@@ -142,7 +142,7 @@ func (a *App) configureAdGuardAPI(ctx context.Context, cfg *config.Config, id st
 	}
 
 	// Write the files first: AdGuard Home validates them when settings change.
-	if code := a.renewOpts(cfg, renewArgs{only: []string{id}, skipServices: true}); code != ExitOK {
+	if code := a.renewOpts(cfg, renewArgs{only: []string{id}, skipKind: config.KindAdGuard}); code != ExitOK {
 		return code
 	}
 	c := cfg.Find(id)

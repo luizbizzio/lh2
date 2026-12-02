@@ -858,6 +858,12 @@ func (e *Engine) recoverTxn(ctx context.Context, c *config.Certificate, txn *sta
 	cand := txn.Candidate
 	leaf, chain, key, err := e.loadGeneration(c.ID, cand)
 	if err == nil {
+		// A candidate recorded as compromised meanwhile is never committed,
+		// even if it is fully in place (R13-02); the rollback below keeps it
+		// out unless the previous one is listed too.
+		err = e.mayReuse(cand.KeySPKISHA256, cand.CertSHA256)
+	}
+	if err == nil {
 		plans, perr := e.planOutputs(c, leaf, chain, key)
 		inPlace := perr == nil
 		for _, p := range plans {

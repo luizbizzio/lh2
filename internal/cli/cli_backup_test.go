@@ -481,3 +481,36 @@ func TestDoctor(t *testing.T) {
 		t.Fatalf("doctor must report problems: %d\n%s\n%s", code, o, e)
 	}
 }
+
+// R9-03: a renewal rolls back an interrupted restore before touching
+// anything, instead of running on a half-restored installation.
+func TestRenewRollsBackInterruptedRestoreFirst(t *testing.T) {
+	h := newHarness(t)
+	installedWithCert(t, h)
+	cfgBefore := mustReadT(t, h.paths.ConfigFile)
+	opts := h.app(nil, nil).restoreApplyOptions()
+	snap := filepath.Join(h.paths.SnapshotDir, "pre-restore-y")
+	if err := keystore.EnsureDir(snap, opts.DirSpec); err != nil {
+		t.Fatal(err)
+	}
+	if err := keystore.WriteFileAtomic(filepath.Join(snap, "0000"), cfgBefore, opts.PrivateSpec); err != nil {
+		t.Fatal(err)
+	}
+	if err := keystore.WriteFileAtomic(h.paths.ConfigFile, []byte(`{"broken":true}`), opts.PublicSpec); err != nil {
+		t.Fatal(err)
+	}
+	j := `{"started_at":"2026-11-30T12:00:00Z","snapshot_dir":` + jsonString(snap) + `,"files":[` +
+		`{"path":` + jsonString(h.paths.ConfigFile) + `,"secret":false,"existed":true,"copy":` + jsonString(filepath.Join(snap, "0000")) + `,"mode":420,"uid":-1,"gid":-1}]}`
+	if err := keystore.WriteFileAtomic(backup.JournalPath(h.paths), []byte(j), opts.PrivateSpec); err != nil {
+		t.Fatal(err)
+	}
+	// The broken configuration is detected first: renewal needs a valid
+	// one. A restore journal makes --renew roll back before loading it.
+	code, o, e := h.run("--renew")
+	if string(mustReadT(t, h.paths.ConfigFile)) != string(cfgBefore) {
+		t.Fatalf("the interrupted restore was not rolled back by --renew (%d):\n%s\n%s", code, o, e)
+	}
+	if _, err := os.Stat(backup.JournalPath(h.paths)); !os.IsNotExist(err) {
+		t.Fatal("the restore journal must be gone")
+	}
+}

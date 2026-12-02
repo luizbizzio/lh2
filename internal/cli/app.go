@@ -47,6 +47,9 @@ type App struct {
 	Now        func() time.Time
 	Runner     execx.Runner
 	Privileged func() bool
+	// lockHeld is true while this process holds the global lock, so nested
+	// operations (a configure that renews) do not try to take it again.
+	lockHeld bool
 	// StdinTTY and StdoutTTY report whether the streams are terminals.
 	StdinTTY, StdoutTTY bool
 	// Hostname and Addresses are injectable for tests.
@@ -165,6 +168,15 @@ func parseOpts(args []string, sp spec) (*opts, error) {
 		}
 	}
 	return o, nil
+}
+
+// lockedCommands change state and run under the global lock. --renew takes
+// it itself (a busy scheduled run exits quietly).
+var lockedCommands = map[string]bool{
+	"--install": true, "--configure": true, "--add-cert": true, "--remove-cert": true,
+	"--rotate-pfx-pass": true, "--update": true, "--uninstall": true, "--dns-record": true,
+	"--recover": true, "--revoke": true, "--new-hierarchy": true, "--offline-root": true,
+	"--online-root": true, "--renew-intermediate": true, "--restore": true,
 }
 
 // dryRunCommands implement --dry-run (no change at all).
@@ -292,6 +304,13 @@ func (a *App) Run(args []string) int {
 	if o.has("--dry-run") && !dryRunCommands[c.names[0]] {
 		a.ui.Error("%s has no --dry-run; nothing was changed", c.names[0])
 		return ExitUsage
+	}
+	// Every command that changes configuration, state, keys or the binary
+	// runs under the global lock, so it never interleaves with a scheduled
+	// renewal or another command (R8-01, R8-02, R2-04). Without root the
+	// command reports that itself.
+	if lockedCommands[c.names[0]] && a.Privileged != nil && a.Privileged() && !a.lockHeld {
+		return a.withLock(func() int { return c.run(a, o) })
 	}
 	for _, u := range o.unknown {
 		a.ui.Warn("Ignoring unknown option %s", u)

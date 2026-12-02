@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/luizbizzio/local-https/internal/backup"
@@ -61,6 +62,34 @@ func (a *App) generationRecords(id string, cs *state.CertState, reason string) [
 	return recs
 }
 
+// interruptedRootRecovery returns the root of the newest retired standard
+// CA directory when it is recorded as compromised: the sign of a root
+// recovery that stopped after the retirement.
+func (a *App) interruptedRootRecovery() (*x509.Certificate, bool) {
+	dirs, _ := filepath.Glob(a.Paths.CADir + ".retired-*")
+	if len(dirs) == 0 {
+		return nil, false
+	}
+	slices.Sort(dirs)
+	b, err := keystore.ReadFileSafe(filepath.Join(dirs[len(dirs)-1], "root.crt"), keystore.MaxSecretFile)
+	if err != nil {
+		return nil, false
+	}
+	r, err := formats.ParseCertificate(b)
+	if err != nil {
+		return nil, false
+	}
+	st, err := state.LoadOrNew(a.Paths.StateFile, a.Now())
+	if err != nil {
+		return nil, false
+	}
+	led, err := a.loadLedger(st)
+	if err != nil || led.Check("", pki.FingerprintHex(r)) == nil {
+		return nil, false
+	}
+	return r, true
+}
+
 func (a *App) cmdRecover(o *opts) int {
 	if !a.requirePrivileged() {
 		return ExitError
@@ -104,6 +133,17 @@ func (a *App) cmdRecover(o *opts) int {
 	}
 	store := a.store()
 	oldRoot, err := store.LoadRoot(cfg.Profile)
+	resume := false
+	if err != nil && root && cfg.Profile == config.ProfileStandard {
+		// A root recovery that stopped after retiring the old CA left no
+		// root here: finish it instead of being stuck (R17-02). The old
+		// root is in the retired directory and already in the ledger, so
+		// it can never sign again.
+		if r, ok := a.interruptedRootRecovery(); ok {
+			oldRoot, resume, err = r, true, nil
+			a.ui.Warn("A previous root recovery was interrupted after the old CA was retired; it is finished now.")
+		}
+	}
 	if err != nil {
 		a.ui.Error("%v", err)
 		return ExitError
@@ -162,10 +202,23 @@ func (a *App) cmdRecover(o *opts) int {
 			}
 		}
 		var recs []ledger.Record
-		for _, id := range ids {
+		recordIDs := append([]string(nil), ids...)
+		if all {
+			// "Every certificate key on this host" includes the keys that
+			// --remove-cert left on disk (R18-05). They are recorded, not
+			// redeployed.
+			if dirs, err := os.ReadDir(filepath.Join(a.Paths.PrivateDir, "certs")); err == nil {
+				for _, d := range dirs {
+					if d.IsDir() && !slices.Contains(recordIDs, d.Name()) {
+						recordIDs = append(recordIDs, d.Name())
+					}
+				}
+			}
+		}
+		for _, id := range recordIDs {
 			recs = append(recs, a.generationRecords(id, st.Certificates[id], reason)...)
 		}
-		if inter {
+		if inter && !resume {
 			ims, err := store.Intermediates()
 			if err != nil {
 				a.ui.Error("%v", err)
@@ -175,7 +228,7 @@ func (a *App) cmdRecover(o *opts) int {
 				recs = append(recs, ledger.Record{Kind: ledger.KindIntermediate, SPKISHA256: m.SPKISHA256, CertSHA256: m.CertSHA256, Serial: pki.SerialHex(m.Cert.SerialNumber), Reason: reason})
 			}
 		}
-		if root {
+		if root && !resume {
 			m, err := store.RootMaterial(cfg.Profile)
 			if err != nil {
 				a.ui.Error("%v", err)
@@ -204,12 +257,16 @@ func (a *App) cmdRecover(o *opts) int {
 
 		switch {
 		case root && cfg.Profile == config.ProfileStandard:
-			retired, err := store.RetireStandardHierarchy(now)
-			if err != nil {
-				a.ui.Error("retire the old CA: %v", err)
-				return ExitError
+			if _, err := os.Stat(a.Paths.CADir); err == nil || !resume {
+				// On a resumed recovery the CA directory, if any, holds only
+				// what the interrupted run started; it was never trusted.
+				retired, err := store.RetireStandardHierarchy(now)
+				if err != nil {
+					a.ui.Error("retire the old CA: %v", err)
+					return ExitError
+				}
+				a.ui.Info("Old CA keys deleted; old public certificates kept in %s", retired)
 			}
-			a.ui.Info("Old CA keys deleted; old public certificates kept in %s", retired)
 			if _, err := store.Initialize(cfg, a.Hostname(), now); err != nil {
 				a.ui.Error("create the new Root CA: %v", err)
 				return ExitError
@@ -255,8 +312,11 @@ func (a *App) cmdRecover(o *opts) int {
 	}
 	// Certificates signed by a replaced CA are reissued too (their keys are
 	// not recorded unless they were named).
+	// A replaced CA affects every certificate it signed, not only the ones
+	// named with --cert (R17-01): they are all reissued now.
 	reissue := ids
-	if (inter || root) && len(reissue) == 0 {
+	if inter || root {
+		reissue = nil
 		for _, c := range cfg.Certificates {
 			reissue = append(reissue, c.ID)
 		}
