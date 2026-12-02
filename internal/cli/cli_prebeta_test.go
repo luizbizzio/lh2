@@ -656,3 +656,17 @@ func TestInterruptedRootRecoveryResumes(t *testing.T) {
 		t.Fatalf("a new root must exist: %v", err)
 	}
 }
+
+// A dry run takes no lock and leaves no trace: no state directory and no
+// lock file on a host where nothing is installed yet.
+func TestDryRunCreatesNothing(t *testing.T) {
+	h := newHarness(t)
+	if code, o, e := h.run("--install", "--dry-run", "--domain", "home.lan"); code != ExitOK {
+		t.Fatalf("install --dry-run: %s %s", o, e)
+	}
+	for _, p := range []string{h.paths.StateDir, h.paths.LockFile, h.paths.ConfigFile} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("--install --dry-run created %s", p)
+		}
+	}
+}

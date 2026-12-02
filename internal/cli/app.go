@@ -309,7 +309,9 @@ func (a *App) Run(args []string) int {
 	// runs under the global lock, so it never interleaves with a scheduled
 	// renewal or another command (R8-01, R8-02, R2-04). Without root the
 	// command reports that itself.
-	if lockedCommands[c.names[0]] && a.Privileged != nil && a.Privileged() && !a.lockHeld {
+	// A dry run or a check changes nothing, so it takes no lock and creates
+	// no state directory.
+	if lockedCommands[c.names[0]] && !o.has("--dry-run") && !o.has("--check") && a.Privileged != nil && a.Privileged() && !a.lockHeld {
 		return a.withLock(func() int { return c.run(a, o) })
 	}
 	for _, u := range o.unknown {
