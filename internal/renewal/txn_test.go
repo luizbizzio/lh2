@@ -161,7 +161,7 @@ func TestFailedApplyRollsBack(t *testing.T) {
 	before := readFile(t, tf.svc.file)
 	prevSerial := tf.st.Certificates["web"].Serial
 	tf.svc.failApply = true
-	r := tf.run(t, t0.Add(25*24*time.Hour))
+	r := tf.run(t, t0.Add((4*24+6)*time.Hour))
 	if r.Err == nil || !r.RolledBack {
 		t.Fatalf("expected rollback: %+v", r)
 	}
@@ -175,16 +175,16 @@ func TestFailedApplyRollsBack(t *testing.T) {
 		t.Fatalf("rollback must restore settings and verify the previous certificate: %+v", r)
 	}
 	f := tf.st.Failures["web"]
-	if f == nil || f.Count != 1 || !f.NextAttemptAt.Equal(t0.Add(25*24*time.Hour+15*time.Minute)) {
+	if f == nil || f.Count != 1 || !f.NextAttemptAt.Equal(t0.Add((4*24+6)*time.Hour+15*time.Minute)) {
 		t.Fatalf("backoff: %+v", f)
 	}
 	// Backoff: the next run within 15 minutes is skipped...
 	tf.svc.failApply = false
-	if r := tf.run(t, t0.Add(25*24*time.Hour+5*time.Minute)); r.Skipped == "" || r.Deployed {
+	if r := tf.run(t, t0.Add((4*24+6)*time.Hour+5*time.Minute)); r.Skipped == "" || r.Deployed {
 		t.Fatalf("expected backoff skip: %+v", r)
 	}
 	// ...and a later run succeeds and clears the failure.
-	if r := tf.run(t, t0.Add(25*24*time.Hour+20*time.Minute)); r.Err != nil || !r.Deployed || tf.st.Failures["web"] != nil {
+	if r := tf.run(t, t0.Add((4*24+6)*time.Hour+20*time.Minute)); r.Err != nil || !r.Deployed || tf.st.Failures["web"] != nil {
 		t.Fatalf("retry after backoff: %+v", r)
 	}
 }
@@ -252,8 +252,9 @@ func TestRestartWindowDefersDisruptiveDeployments(t *testing.T) {
 	if r := tf.run(t, t0); r.Err != nil || !r.Deployed {
 		t.Fatalf("first deployment must not wait: %+v", r)
 	}
-	// Renewal due at noon, 10 days left: deferred, candidate staged.
-	noon := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	// Renewal due (just under 3 days left, more than 48 h): deferred,
+	// candidate staged.
+	noon := time.Date(2026, 12, 4, 12, 30, 0, 0, time.UTC)
 	r := tf.run(t, noon)
 	if !r.Deferred || r.Deployed || tf.svc.applies != 1 {
 		t.Fatalf("expected deferral: %+v", r)
@@ -267,7 +268,7 @@ func TestRestartWindowDefersDisruptiveDeployments(t *testing.T) {
 		t.Fatalf("second deferral must not reissue: %+v", r)
 	}
 	// Inside the window the staged candidate is deployed.
-	night := time.Date(2026, 12, 21, 3, 15, 0, 0, time.UTC)
+	night := time.Date(2026, 12, 5, 3, 15, 0, 0, time.UTC)
 	r = tf.run(t, night)
 	if r.Err != nil || !r.Deployed || r.Issued || tf.st.Certificates["web"].Serial != staged.Candidate.Serial {
 		t.Fatalf("window deployment: %+v", r)

@@ -126,6 +126,16 @@ both criticality variants.
 - [x] Release readiness report and final-integration checklist (`docs/release/`)
 - [ ] Maintainer actions listed in the readiness report (keys, `lh-verify-v1`, phones, pre-release, final integration), each with approval
 
+## Pre-beta hardening (2026-12-02)
+
+- [x] Manifest parser fuzzed (`FuzzParseManifest`, `FuzzP1363`); every fuzz target runs 20 s in CI; a panic found and fixed; canonical manifest bytes required
+- [x] Tampering, downgrade, rotation and compromise tests (updater unit tests; installer fixtures `recovery`, `badmanifest`, `badsigfile`, `install.rotated.*`, `install.nopins.sh`)
+- [x] lh-verify bootstrap review ([lh-verify.md](../release/lh-verify.md)): per-key calls, pinned helper Go version, `pins -check` in CI, standard-library-only check; pins committed
+- [x] GitHub Artifact Attestations: opt-in `attest` job in "Release build" and the new "lh-verify helpers build" workflow
+- [x] New installations: 7-day certificates renewed at 3 days (ADR 0003 revised; migrated 1.x keeps 40/7)
+- [x] Install recommends an offline Root CA and offers the guided procedure (default no)
+- [ ] lh-verify-v1 published (maintainer, with approval)
+
 ## Decisions log (beyond the ADRs)
 
 | Date | Decision | Reason |
@@ -144,6 +154,9 @@ both criticality variants.
 | 2026-12-01 | Pi-hole 5 is tested through a fixture (real Lighttpd, stub Pi-hole commands) | Pi-hole 5 is end of life and its installer now installs v6; everything Local HTTPS changes is real |
 | 2026-12-01 | `--new-hierarchy activate` deletes the v1 root key once everything is deployed | Nothing issues from it after activation; keeping it would only add risk |
 | 2026-12-01 | Pi-hole FTL: after a setting change, wait for FTL's own restart; restart the service only as a fallback | FTL restarts itself in place when `webserver.tls.*` changes; a `systemctl restart` right after it took about 60 s to stop FTL. Measured DNS gap: 1.5 s instead of about 60 s |
+| 2026-12-02 | Leaf certificates for new installations: 7 days, renewed at 3 days (ADR 0003 revised) | Maintainer decision; FTL's own restart costs about 2 s of DNS and waits for the 03:00 restart window |
+| 2026-12-02 | Signed manifests must be byte-for-byte canonical | install.sh, install.ps1 and Go parse the manifest differently; one form removes any disagreement |
+| 2026-12-02 | lh-verify is built with its own pinned Go version | Its pins then change only for a reason (a Go security fix or a code change), each time with a new lh-verify-vN |
 | 2026-12-01 | `/connect` links use `/connect/` (trailing slash) and the page also reads links opened in the same tab (`hashchange`) | Avoids a redirect; a second link only changes the hash, which left the fragment in the address bar |
 | 2026-12-01 | AdGuard Home settings change only through its API; its YAML is read, never written | The API validates the pair and persists the setting; the current settings are sent back with only the needed changes, so unknown settings survive |
 | 2026-12-01 | Nginx server blocks are never edited; Local HTTPS writes a snippet the user includes | Editing arbitrary Nginx configuration safely is not possible in general; purge is refused while the snippet is included |

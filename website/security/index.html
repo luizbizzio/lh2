@@ -60,7 +60,7 @@
 
   <h2>Keys per service, short lifetimes</h2>
   <p>Each service gets its own key, readable only by that service, and a new key at every
-  renewal. Certificates last 30 days by default. If a key may have leaked,
+  renewal. Certificates last 7 days by default and renew when 3 days remain. If a key may have leaked,
   <code>local-https --recover</code> replaces it and records it so that it can never come
   back through a rollback or a restored backup.</p>
 

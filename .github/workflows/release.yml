@@ -1,9 +1,16 @@
 name: Release build (unsigned, not published)
 
 # Builds a release candidate reproducibly and uploads it as a workflow
-# artifact. It holds no signing key, signs nothing and publishes nothing:
-# the maintainer rebuilds or compares SHA256SUMS, signs manifest.json
-# offline and publishes only with explicit approval (docs/release/signing.md).
+# artifact. It holds no signing key and signs nothing: the maintainer
+# rebuilds or compares SHA256SUMS, signs manifest.json offline and
+# publishes only with explicit approval (docs/release/signing.md).
+#
+# With attest: true it also records GitHub Artifact Attestations (build
+# provenance, signed through Sigstore) for the built files. That is an
+# additional, independent proof of which workflow built them; it does not
+# replace the release signature, and the installers do not need it. For a
+# public repository the attestation is public (Sigstore transparency log),
+# so choose it only for a build you are about to release.
 
 on:
   workflow_dispatch:
@@ -11,6 +18,10 @@ on:
       version:
         description: "Version to build, e.g. 2.0.0"
         required: true
+      attest:
+        description: "Record public build attestations (only for a build you will release)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,3 +71,26 @@ jobs:
           name: local-https-${{ inputs.version }}-unsigned
           path: dist/
           if-no-files-found: error
+
+  attest:
+    name: Attest build provenance
+    needs: build
+    if: ${{ inputs.attest }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: local-https-${{ inputs.version }}-unsigned
+          path: dist
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/local-https-*
+            dist/manifest.json
+            dist/install.sh
+            dist/install.ps1
+            dist/helpers/lh-verify-*

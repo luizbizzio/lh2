@@ -14,7 +14,14 @@ OUT=${1:?output directory}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$REPO"
 mkdir -p "$OUT"
-export CGO_ENABLED=0 GOFLAGS=-buildvcs=false
+# The helpers are built with this exact Go version, independent of the
+# project's toolchain, so their pinned SHA-256 values (install.sh) change
+# only when cmd/lh-verify changes or this line does. Change it, publish a
+# new lh-verify-vN release and update the pins only for a reason, such as
+# a Go security fix in crypto/ecdsa, crypto/x509 or encoding/pem.
+LH_VERIFY_GO=go1.27.4
+export GOTOOLCHAIN=$LH_VERIFY_GO CGO_ENABLED=0 GOFLAGS=-buildvcs=false
+[ "$(go env GOVERSION)" = "$LH_VERIFY_GO" ] || { echo "lh-verify must be built with $LH_VERIFY_GO" >&2; exit 2; }
 for p in linux/amd64 linux/arm64 linux/armv7 linux/armv6 darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64; do
   os=${p%/*}; arch=${p#*/}; goarch=$arch; goarm=""
   case "$arch" in armv6) goarch=arm; goarm=6 ;; armv7) goarch=arm; goarm=7 ;; esac

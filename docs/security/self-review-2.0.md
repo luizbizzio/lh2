@@ -39,6 +39,14 @@ and nothing here claims one.
 | 7 | minor | The fallback restart of AdGuard Home ignored the restart window | AdGuard Home renewals follow the restart window |
 | 8 | minor | The HTTPS port check only probed loopback | Also detects ports bound to a single address |
 
+Pre-beta hardening (2026-12-02) found and fixed three more:
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 9 | minor | Fuzzing: the DER to P1363 signature conversion panicked on oversized values (only our own signatures reach it today) | Values are bounded by the P-256 order; the crashing input is kept as a regression case |
+| 10 | hardening | `install.sh` reads the signed manifest line by line, while Go and PowerShell parse it as JSON. A validly signed but non-canonical manifest (duplicate keys, another layout) could be read differently | Only the exact canonical bytes are accepted (`ErrNotCanonical`) |
+| 11 | minor | `install.sh` passed `lh-verify` key paths through word splitting (it failed closed with spaces) | One call per key, quoted |
+
 Earlier phases found and fixed other problems, listed with their dates in
 [PROGRESS.md](../dev/PROGRESS.md). Examples: `--recover --intermediate` now
 reissues every certificate, and v1's first-install Lighttpd block is no
@@ -55,7 +63,7 @@ longer treated as drift.
 | File writes | **Pass.** Keys and certificates go through `keystore.WriteFileAtomic`: O_EXCL temporary file, permissions before content, fsync, rename, symlinks refused, unsafe parent directories refused, protected ACLs on Windows. The other `os.OpenFile` calls (lock file, the updater's new binary) use O_EXCL or O_NOFOLLOW. | keystore tests, root-permission and ACL integration jobs |
 | Backup archives | **Pass.** The manifest is read first. Entry names come from a fixed allowlist mapped to fixed destinations (no paths are taken from the archive). Size and checksum are checked per entry; duplicate or unexpected entries are refused. scrypt work factor is bounded on read (at most 2^20). | `internal/backup` tests: wrong password, corruption, truncation, path-traversal names, interrupted restore |
 | Compromised material | **Pass.** The ledger is hash-chained; on restore it is merged as a union and fails closed; ledger-listed material is refused with no override. | ledger and restore tests |
-| Release authenticity | **Pass.** The manifest signature (ECDSA P-256) is verified against keys built into the binary and installers before use. Size and SHA-256 are checked, downgrades refused, and only https (or loopback for tests) is allowed, redirects included. | `internal/release`, `internal/updater` tests; installer end-to-end tests with tampered signature, binary and helper |
+| Release authenticity (fuzzing, tampering, rotation) | **Pass.** The manifest parser and the signature conversion are fuzzed in CI. Tests cover manifests, signatures and binaries changed after signing, a garbage signature, a signature moved between releases, replay of an older signed release, a release signed by an untrusted key, and recovery from a compromised primary key (backup-signed release, revoked key refused) in Go, `install.sh` and `install.ps1`. The manifest signature (ECDSA P-256) is verified against keys built into the binary and installers before use. Size and SHA-256 are checked, downgrades refused, and only https (or loopback for tests) is allowed, redirects included. | `internal/release`, `internal/updater` tests; installer end-to-end tests with tampered signature, binary and helper |
 | Name constraints | **Pass, with documented limits.** The issuance policy rejects out-of-scope names independently of X.509. Clients enforce constraints in tests (Go, OpenSSL, NSS, .NET, macOS, Chromium, Firefox, WebKit). The root key is not limited by them; the docs say so. | [name-constraints.md](../compatibility/name-constraints.md), [root-key.md](root-key.md) |
 | `/connect` page | **Pass.** No `innerHTML` or `eval`; DOM written with `textContent` only; Trusted Types enforced by CSP; downloads built locally. A network capture in three engines shows no transmission. | `tests/browser/connect.mjs` (153 checks) |
 | Website build | **Pass.** No external scripts, styles or fonts; the build fails on external resources or network APIs. | `tools/site/build.sh` |

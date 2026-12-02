@@ -31,8 +31,8 @@ func TestDefaultsValidate(t *testing.T) {
 		}
 	}
 	s := NewStandard("pi.hole")
-	if s.Policy.LeafValidity.Std() != 30*day || s.Policy.RenewBefore.Std() != 10*day || s.Policy.CheckInterval.Std() != 12*time.Hour {
-		t.Fatal("standard defaults must be 30d / 10d / 12h (ADR 0003)")
+	if s.Policy.LeafValidity.Std() != 7*day || s.Policy.RenewBefore.Std() != 3*day || s.Policy.CheckInterval.Std() != 12*time.Hour {
+		t.Fatal("standard defaults must be 7d / 3d / 12h (ADR 0003, revised 2026-12-02)")
 	}
 	l := NewLegacyV1("pi.hole")
 	if l.Policy.LeafValidity.Std() != 40*day || l.Policy.RenewBefore.Std() != 7*day {
@@ -69,7 +69,7 @@ func TestPolicyBounds(t *testing.T) {
 		"leaf too long":      func(c *Config) { c.Policy.LeafValidity = Duration(91 * day) },
 		"leaf too short":     func(c *Config) { c.Policy.LeafValidity = Duration(time.Hour) },
 		"renew >= leaf":      func(c *Config) { c.Policy.RenewBefore = c.Policy.LeafValidity },
-		"renew < third":      func(c *Config) { c.Policy.RenewBefore = Duration(5 * day) },
+		"renew < third":      func(c *Config) { c.Policy.RenewBefore = Duration(2 * day) },
 		"check too long":     func(c *Config) { c.Policy.CheckInterval = Duration(6 * day) },
 		"check too short":    func(c *Config) { c.Policy.CheckInterval = Duration(time.Minute) },
 		"jitter too long":    func(c *Config) { c.Policy.Jitter = Duration(7 * time.Hour) },
@@ -144,7 +144,7 @@ func TestParseStrict(t *testing.T) {
 	if err != nil || c.Identity.Domain != "pi.hole" {
 		t.Fatalf("round trip: %v", err)
 	}
-	if !strings.Contains(string(b), `"leaf_validity": "30d"`) {
+	if !strings.Contains(string(b), `"leaf_validity": "7d"`) {
 		t.Fatalf("durations should be human-readable: %s", b)
 	}
 	unknown := strings.Replace(string(b), `"schema": 1`, `"schema": 1, "surprise": true`, 1)

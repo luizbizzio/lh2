@@ -53,6 +53,8 @@ inst bash good || { cat /tmp/out; fail "install with bash failed"; }
 step "Refusals with OpenSSL"
 before=$(sha256sum /usr/local/sbin/local-https)
 expect_fail "signature is NOT valid" inst sh badsig
+expect_fail "signature is NOT valid" inst sh badmanifest
+expect_fail "signature is NOT valid" inst sh badsigfile
 expect_fail "does not match the SHA-256 in the signed manifest" inst sh badbin
 expect_fail "older than 2.0.0" inst sh old
 [ "$(sha256sum /usr/local/sbin/local-https)" = "$before" ] || fail "a refused installation changed the binary"
@@ -68,11 +70,18 @@ inst sh newer || { cat /tmp/out; fail "install 2.0.1 failed"; }
 expect_fail "Downgrades are refused" inst sh good
 [ "$(installed)" = 2.0.1 ] || fail "downgraded"
 
+step "Primary key compromised: recovery release signed with the backup key"
+inst sh recovery || { cat /tmp/out; fail "a release signed with the backup key must install"; }
+[ "$(installed)" = 2.0.2 ] || fail "recovery release not installed"
+# Installers from the recovery release no longer trust the primary key.
+expect_fail "signature is NOT valid" out sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/newer" LOCAL_HTTPS_HELPER_BASE="$URL/helpers"   LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.rotated.sh"
+[ "$(installed)" = 2.0.2 ] || fail "a release signed with the revoked key changed the installation"
+
 step "lh-verify path in Alpine (no OpenSSL; BusyBox sh, wget and sha256sum)"
 docker pull -q "$ALPINE" >/dev/null
-alpine() { # alpine BASE HELPERS [extra shell before the installer]
+alpine() { # alpine BASE HELPERS [extra shell before the installer] [installer]
   docker run --rm --network host -v "$FIX:/fix:ro" -e LOCAL_HTTPS_RELEASE_BASE="$URL/$1" -e LOCAL_HTTPS_HELPER_BASE="$URL/$2" \
-    -e LOCAL_HTTPS_UPDATE_ONLY=1 "$ALPINE" sh -c "${3:-true}; command -v openssl && exit 9; sh /fix/install.sh && /usr/local/sbin/local-https --version" >/tmp/out 2>&1
+    -e LOCAL_HTTPS_UPDATE_ONLY=1 "$ALPINE" sh -c "${3:-true}; command -v openssl && exit 9; sh /fix/${4:-install.sh} && /usr/local/sbin/local-https --version" >/tmp/out 2>&1
 }
 alpine good helpers || { cat /tmp/out; fail "Alpine install failed"; }
 cat /tmp/out
@@ -80,8 +89,10 @@ grep -q "verified with lh-verify" /tmp/out || fail "lh-verify was not used"
 grep -q "local-https 2.0.0" /tmp/out || fail "the installed binary does not run on Alpine"
 expect_fail "does not match its pinned SHA-256" alpine good badhelpers
 expect_fail "signature is NOT valid (checked with lh-verify)" alpine badsig helpers
+expect_fail "signature is NOT valid (checked with lh-verify)" alpine badmanifest helpers
 expect_fail "does not match the SHA-256 in the signed manifest" alpine badbin helpers
 expect_fail "nor a SHA-256 tool" alpine good helpers "rm -f /usr/bin/sha256sum /bin/sha256sum"
+expect_fail "no pinned lh-verify helper" alpine good helpers true install.nopins.sh
 
 step "--update (test build trusting the fixture key)"
 sudo rm -f /usr/local/sbin/local-https
@@ -93,6 +104,8 @@ upd() {
 before=$(sha256sum /usr/local/sbin/local-https)
 expect_fail "signature is not valid" upd badsig --yes
 expect_fail "does not match the signed manifest" upd badnewer --yes
+expect_fail "signature is not valid" upd badmanifest --yes
+expect_fail "signature is not valid" upd badsigfile --yes
 expect_fail "needs confirmation" upd newer
 upd old --yes || { cat /tmp/out; fail "an older release must be reported, not installed"; }
 grep -q "up to date" /tmp/out || { cat /tmp/out; fail "an older release must not be offered"; }

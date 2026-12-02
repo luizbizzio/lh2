@@ -56,7 +56,7 @@ devices still trust it). Fix the problem shown and run the command again.
 - Remove the v1 root from your devices (`--status` shows its fingerprint).
 - Make an encrypted backup of the new root key and consider taking it off
   the host: `sudo local-https --backup-root`, then `--offline-root`.
-- Certificates now last 30 days and renew 10 days before expiry, checked
+- Certificates now last 7 days and renew 3 days before expiry, checked
   twice a day. Pi-hole restarts only happen between 02:00 and 05:00 unless a
   certificate is about to expire or must be replaced urgently.
 - Public IP addresses are no longer put into certificates unless you add

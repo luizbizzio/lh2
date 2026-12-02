@@ -39,6 +39,10 @@ try {
         $hash = (Get-FileHash $exe).Hash
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'badsig'
         Check ($r.Code -ne 0 -and $r.Out -match 'signature is NOT valid') "$shell refuses a bad signature" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'badmanifest'
+        Check ($r.Code -ne 0 -and $r.Out -match 'signature is NOT valid') "$shell refuses a manifest changed after signing" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'badsigfile'
+        Check ($r.Code -ne 0 -and $r.Out -match 'signature is NOT valid') "$shell refuses a garbage signature" $r
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'badbin'
         Check ($r.Code -ne 0 -and $r.Out -match 'does not match the SHA-256') "$shell refuses a tampered binary" $r
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'old'
@@ -48,6 +52,12 @@ try {
         Check ($r.Code -eq 0 -and (Installed) -eq '2.0.1') "$shell upgrades to 2.0.1" $r
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'good'
         Check ($r.Code -ne 0 -and $r.Out -match 'Downgrades are refused' -and (Installed) -eq '2.0.1') "$shell refuses a downgrade" $r
+        # Primary key compromised: the recovery release is signed with the
+        # backup key; installers from it no longer trust the primary.
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'recovery'
+        Check ($r.Code -eq 0 -and (Installed) -eq '2.0.2') "$shell installs the recovery release signed with the backup key" $r
+        $r = Invoke-Installer $shell "$Fix\install.rotated.ps1" 'newer'
+        Check ($r.Code -ne 0 -and $r.Out -match 'signature is NOT valid' -and (Installed) -eq '2.0.2') "$shell installer without the revoked primary refuses its signature" $r
         $r = Invoke-Installer $shell "$Fix\install.nokeys.ps1" 'good'
         Check ($r.Code -ne 0 -and $r.Out -match 'no trusted release keys') "$shell installer without keys installs nothing" $r
         # The repository's copy (real release keys, or none yet) never

@@ -117,7 +117,7 @@ Other recoveries: `--recover --cert ID` (one service key), `--recover --all`,
   wait for your next `--renew-intermediate` and capture the key from memory.
 - **Revocation is not checked.** Browsers do not check revocation for private
   CAs, so recorded or revoked certificates remain valid on clients until they
-  expire. Short lifetimes (30 days by default) limit this.
+  expire. Short lifetimes (7 days by default) limit this.
 - **Backups are as strong as their passphrase.** A generated passphrase has
   160 bits of entropy; a short, guessable one does not.
 - TPM 2.0 and hardware-backed keys are planned for a later release (ADR 0009).

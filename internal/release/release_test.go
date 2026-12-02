@@ -7,10 +7,13 @@
 package release
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,14 +115,131 @@ func TestVerifyAndP1363(t *testing.T) {
 	}
 }
 
-func TestNoBuiltInKeysYet(t *testing.T) {
+// TestBuiltInKeys pins the release keys compiled into local-https (ADR
+// 0007, generated offline by the maintainer on 2026-12-02). Changing them
+// must be deliberate: update this test, the README and docs/release/verify.md.
+func TestBuiltInKeys(t *testing.T) {
 	keys, err := TrustedKeys()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Until the maintainer adds the offline-generated public keys, a build
-	// trusts nothing and --update refuses to run.
-	if len(keys) != 0 {
-		t.Logf("%d built-in keys", len(keys))
+	var ids []string
+	for _, k := range keys {
+		ids = append(ids, KeyID(k))
 	}
+	slices.Sort(ids)
+	if want := []string{"47d699dbd433a704", "c5cb32e00128b9a6"}; !slices.Equal(ids, want) {
+		t.Fatalf("built-in release keys %v, want %v (primary, backup)", ids, want)
+	}
+}
+
+func TestParseRequiresCanonicalLayout(t *testing.T) {
+	canon, err := sample().Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(canon); err != nil {
+		t.Fatalf("canonical manifest refused: %v", err)
+	}
+	s := string(canon)
+	for name, variant := range map[string]string{
+		// A duplicate key: Go keeps the last value, install.sh the first.
+		"duplicate version": strings.Replace(s, "\"version\": \"2.0.0\",\n", "\"version\": \"2.0.0\",\n\"version\": \"9.9.9\",\n", 1),
+		"compact JSON":      strings.ReplaceAll(s, "\n", ""),
+		"CRLF":              strings.ReplaceAll(s, "\n", "\r\n"),
+		"key order":         strings.Replace(s, "\"schema\": 1,\n\"product\": \"local-https\",\n", "\"product\": \"local-https\",\n\"schema\": 1,\n", 1),
+		"escaped name":      strings.Replace(s, "\"local-https-linux-amd64\"", "\"local-https-linux-\\u0061md64\"", 1),
+		"date offset":       strings.Replace(s, "2026-12-01T00:00:00Z", "2026-12-01T01:00:00+01:00", 1),
+		"trailing newline":  s + "\n",
+	} {
+		if variant == s {
+			t.Fatalf("%s: variant did not change the manifest", name)
+		}
+		if _, err := Parse([]byte(variant)); err == nil {
+			t.Errorf("%s: a non-canonical manifest must be refused", name)
+		}
+	}
+}
+
+func TestVerifyRejectsTampering(t *testing.T) {
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	keys := []*ecdsa.PublicKey{&k.PublicKey}
+	data, _ := sample().Marshal()
+	sum := sha256.Sum256(data)
+	sig, _ := ecdsa.SignASN1(rand.Reader, k, sum[:])
+	if _, err := Verify(data, sig, keys); err != nil {
+		t.Fatal(err)
+	}
+	// Every single-byte change to the manifest or the signature fails.
+	for i := range data {
+		d := slices.Clone(data)
+		d[i] ^= 0x01
+		if _, err := Verify(d, sig, keys); !errors.Is(err, ErrBadSignature) {
+			t.Fatalf("manifest byte %d modified: %v", i, err)
+		}
+	}
+	for i := range sig {
+		s := slices.Clone(sig)
+		s[i] ^= 0x01
+		if _, err := Verify(data, s, keys); !errors.Is(err, ErrBadSignature) {
+			t.Fatalf("signature byte %d modified: %v", i, err)
+		}
+	}
+	for name, bad := range map[string][]byte{
+		"empty":     nil,
+		"truncated": sig[:len(sig)-1],
+		"appended":  append(slices.Clone(sig), 0),
+		"P1363":     func() []byte { p, _ := P1363(sig); return p }(),
+	} {
+		if _, err := Verify(data, bad, keys); !errors.Is(err, ErrBadSignature) {
+			t.Errorf("%s signature: %v", name, err)
+		}
+	}
+}
+
+// FuzzParseManifest: whatever Parse accepts is valid, canonical and stable.
+func FuzzParseManifest(f *testing.F) {
+	canon, _ := sample().Marshal()
+	f.Add(canon)
+	f.Add([]byte(strings.ReplaceAll(string(canon), "\n", "")))
+	f.Add([]byte(`{"schema":1,"product":"local-https","version":"2.0.0","date":"2026-12-01T00:00:00Z","assets":[]}`))
+	f.Add([]byte(`{"schema":1,"schema":1}`))
+	f.Add([]byte("{}"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		m, err := Parse(data)
+		if err != nil {
+			if m != nil {
+				t.Fatal("a refused manifest must not be returned")
+			}
+			return
+		}
+		if err := m.Validate(); err != nil {
+			t.Fatalf("accepted an invalid manifest: %v", err)
+		}
+		again, err := m.Marshal()
+		if err != nil || !bytes.Equal(again, data) {
+			t.Fatalf("accepted a manifest that is not canonical: %v", err)
+		}
+		for _, a := range m.Assets {
+			if got, ok := m.Find(a.OS, a.Arch); !ok || got != a {
+				t.Fatalf("asset %s/%s not found back", a.OS, a.Arch)
+			}
+		}
+	})
+}
+
+// FuzzP1363 checks the DER to IEEE P1363 conversion used for Windows.
+func FuzzP1363(f *testing.F) {
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	sum := sha256.Sum256([]byte("x"))
+	sig, _ := ecdsa.SignASN1(rand.Reader, k, sum[:])
+	f.Add(sig)
+	f.Add([]byte{0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01})
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, der []byte) {
+		p, err := P1363(der)
+		if err == nil && len(p) != 64 {
+			t.Fatalf("P1363 output of %d bytes", len(p))
+		}
+	})
 }

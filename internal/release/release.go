@@ -155,7 +155,16 @@ func (m *Manifest) Marshal() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Parse decodes and validates a manifest (strict JSON).
+// ErrNotCanonical means the manifest is valid JSON but not byte for byte
+// the layout Marshal writes.
+var ErrNotCanonical = errors.New("manifest is not in the canonical layout")
+
+// Parse decodes and validates a manifest. Only the exact bytes Marshal
+// produces are accepted: install.sh reads the manifest line by line and
+// install.ps1 and Go read it as JSON, so a single canonical form guarantees
+// that all three see the same version, names and hashes (no duplicate
+// keys, other key orders, escapes or whitespace that parsers could read
+// differently).
 func Parse(data []byte) (*Manifest, error) {
 	if len(data) > MaxManifestSize {
 		return nil, errors.New("manifest too large")
@@ -169,7 +178,13 @@ func Parse(data []byte) (*Manifest, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, errors.New("manifest: trailing data")
 	}
-	return &m, m.Validate()
+	if err := m.Validate(); err != nil {
+		return nil, err
+	}
+	if canon, err := m.Marshal(); err != nil || !bytes.Equal(canon, data) {
+		return nil, ErrNotCanonical
+	}
+	return &m, nil
 }
 
 // Find returns the asset for os/arch.
@@ -296,7 +311,10 @@ func Verify(data, sig []byte, keys []*ecdsa.PublicKey) (string, error) {
 func P1363(der []byte) ([]byte, error) {
 	var sig struct{ R, S *big.Int }
 	rest, err := asn1Unmarshal(der, &sig)
-	if err != nil || len(rest) != 0 || sig.R == nil || sig.S == nil || sig.R.Sign() <= 0 || sig.S.Sign() <= 0 {
+	// R and S are in [1, N-1] for P-256, so each fits in 32 bytes.
+	n := elliptic.P256().Params().N
+	if err != nil || len(rest) != 0 || sig.R == nil || sig.S == nil || sig.R.Sign() <= 0 || sig.S.Sign() <= 0 ||
+		sig.R.Cmp(n) >= 0 || sig.S.Cmp(n) >= 0 {
 		return nil, errors.New("malformed ECDSA signature")
 	}
 	out := make([]byte, 64)

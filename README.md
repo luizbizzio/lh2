@@ -72,7 +72,8 @@ codes.
 - **A certificate hierarchy for new installations.** The Root CA signs only an
   intermediate CA, which may sign only your local names and private addresses
   (X.509 name constraints). Every service gets its own key, which is replaced
-  at every renewal. Certificates last 30 days.
+  at every renewal. Certificates last 7 days and renew when 3 days remain
+  (upgraded 1.x installations keep their 40/7).
 - **Safe deployment.** Every change is staged, checked, applied, verified with
   a real TLS handshake, and rolled back if the service does not serve the new
   certificate. Services are not restarted when nothing changed.

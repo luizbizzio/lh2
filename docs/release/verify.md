@@ -63,6 +63,21 @@ Copy the binary to `/usr/local/sbin/local-https` (Linux, FreeBSD),
 `/usr/local/bin/local-https` (macOS) or `C:\Program Files\Local HTTPS\local-https.exe`
 (Windows), then run `local-https --install`.
 
+## Optional: build provenance (GitHub Artifact Attestations)
+
+Releases built with attestations also carry a record, signed through
+Sigstore, of the GitHub workflow run that built each file. It is an
+additional, independent check, not a replacement for the signature above.
+With the GitHub CLI:
+
+```sh
+gh attestation verify local-https-linux-arm64 --repo luizbizzio/lh2
+gh attestation verify lh-verify-linux-amd64 --repo luizbizzio/lh2
+```
+
+It must name the repository's "Release build" or "lh-verify helpers build"
+workflow. The installers do not depend on it.
+
 ## Builds are reproducible
 
 The release workflow builds each binary twice and compares them. Anyone with Go

@@ -67,7 +67,7 @@ func TestMoveV1ToNewHierarchy(t *testing.T) {
 		t.Fatalf("activate: %d\n%s\n%s", code, o, e)
 	}
 	cfg, err := config.Load(p.ConfigFile)
-	if err != nil || cfg.Profile != config.ProfileStandard || cfg.Policy.LeafValidity.Std() != 30*24*time.Hour {
+	if err != nil || cfg.Profile != config.ProfileStandard || cfg.Policy.LeafValidity.Std() != 7*24*time.Hour {
 		t.Fatalf("config after activation: %v %+v", err, cfg)
 	}
 	// server.crt now carries the chain; it verifies to the new root only.

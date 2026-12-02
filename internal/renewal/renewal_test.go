@@ -146,7 +146,7 @@ func TestIssueThenIdempotent(t *testing.T) {
 	if strings.Join(cs.DNSNames, ",") != "pi.hole,pihole" || strings.Join(cs.IPs, ",") != "192.168.1.10" {
 		t.Fatalf("SANs: %v %v (GUA and docker must be excluded by default)", cs.DNSNames, cs.IPs)
 	}
-	if !cs.NotAfter.Equal(t0.Add(30 * 24 * time.Hour)) {
+	if !cs.NotAfter.Equal(t0.Add(7 * 24 * time.Hour)) { // ADR 0003: 7 days for new installations
 		t.Fatalf("validity: %s", cs.NotAfter)
 	}
 

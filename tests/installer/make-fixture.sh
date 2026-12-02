@@ -18,10 +18,16 @@
 # OUT/badsig     2.0.0, signed by a different (untrusted) key
 # OUT/badbin     2.0.0, binary modified after signing
 # OUT/badnewer   2.0.1, binary modified after signing (for --update)
+# OUT/recovery   2.0.2, signed by the backup key (after a primary compromise)
+# OUT/badmanifest 2.0.1 with its manifest changed after signing (version 2.0.9)
+# OUT/badsigfile 2.0.1 with random bytes as signatures
 # OUT/helpers    lh-verify builds (pinned in OUT/install.sh)
 # OUT/badhelpers lh-verify builds with one byte appended
-# OUT/install.sh, OUT/install.ps1  installers trusting the test key
-# OUT/test.pub.pem
+# OUT/install.sh, OUT/install.ps1  installers trusting the test (primary) and backup keys
+# OUT/install.rotated.sh, .ps1     installers trusting only the backup key (primary revoked)
+# OUT/install.nokeys.sh, .ps1      installers trusting no key
+# OUT/install.nopins.sh            install.sh without lh-verify pins
+# OUT/test.pub.pem, OUT/backup/test.pub.pem
 set -euo pipefail
 OUT=${1:?output directory}
 PLATFORMS=${2:-linux/amd64}
@@ -49,8 +55,10 @@ sign() { # sign VERSION DIR KEY
 }
 
 (cd "$REPO" && "${RS[@]}" testkey -out "$OUT")
-mkdir -p "$OUT/other"
+mkdir -p "$OUT/other" "$OUT/backup"
 (cd "$REPO" && "${RS[@]}" testkey -out "$OUT/other")
+# The test key plays the primary release key; this one the backup key.
+(cd "$REPO" && "${RS[@]}" testkey -out "$OUT/backup")
 
 build 2.0.0 "$OUT/good" && sign 2.0.0 "$OUT/good" "$OUT/test.key.pem"
 build 2.0.1 "$OUT/newer" && sign 2.0.1 "$OUT/newer" "$OUT/test.key.pem"
@@ -59,6 +67,17 @@ mkdir -p "$OUT/badsig" "$OUT/badbin" "$OUT/badnewer"
 cp "$OUT/good"/* "$OUT/badsig/" && sign 2.0.0 "$OUT/badsig" "$OUT/other/test.key.pem"
 cp "$OUT/good"/* "$OUT/badbin/"
 cp "$OUT/newer"/* "$OUT/badnewer/"
+# Recovery after a primary key compromise: signed with the backup key.
+build 2.0.2 "$OUT/recovery" && sign 2.0.2 "$OUT/recovery" "$OUT/backup/test.key.pem"
+# Manifest changed after signing (version raised to beat the downgrade
+# check), and signatures replaced with garbage.
+mkdir -p "$OUT/badmanifest" "$OUT/badsigfile"
+cp "$OUT/newer"/* "$OUT/badmanifest/"
+sed -i.orig 's/^"version": "2.0.1",$/"version": "2.0.9",/' "$OUT/badmanifest/manifest.json" && rm -f "$OUT/badmanifest/manifest.json.orig"
+grep -q '"version": "2.0.9"' "$OUT/badmanifest/manifest.json"
+cp "$OUT/newer"/* "$OUT/badsigfile/"
+head -c 72 /dev/urandom >"$OUT/badsigfile/manifest.json.sig"
+head -c 64 /dev/urandom >"$OUT/badsigfile/manifest.json.sig.p1363"
 # Overwrite the last byte in place: same size as the manifest says, so only
 # the SHA-256 check can catch it.
 for f in "$OUT/badbin"/local-https-* "$OUT/badnewer"/local-https-*; do
@@ -75,14 +94,26 @@ for p in $PLATFORMS; do
   cp "$OUT/helpers/lh-verify-$os-$arch" "$OUT/badhelpers/" && printf 'x' >>"$OUT/badhelpers/lh-verify-$os-$arch"
 done
 
-# Installers that trust only the test key and pin the fixture helpers.
+# Installers that trust the test (primary) and backup keys and pin the
+# fixture helpers.
 T=$(mktemp -d)
 mkdir -p "$T/internal/release/keys"
 cp "$OUT/test.pub.pem" "$T/internal/release/keys/test.pem"
+cp "$OUT/backup/test.pub.pem" "$T/internal/release/keys/backup.pem"
 cp "$REPO/install.sh" "$REPO/install.ps1" "$T/"
 (cd "$REPO" && "${RS[@]}" embed -root "$T" >/dev/null)
 (cd "$REPO" && "${RS[@]}" pins -dir "$OUT/helpers" -write "$T/install.sh" >/dev/null)
 cp "$T/install.sh" "$T/install.ps1" "$OUT/"
+# The same installer without lh-verify pins: hosts without OpenSSL must stop.
+sed 's/^\(LH_VERIFY_SHA256_[a-z0-9_]*\)=.*/\1=/' "$T/install.sh" >"$OUT/install.nopins.sh"
+grep -q '^LH_VERIFY_SHA256_linux_amd64=$' "$OUT/install.nopins.sh"
+# After the recovery release: the primary key is no longer trusted.
+rm -f "$T/internal/release/keys/test.pem"
+cp "$REPO/install.sh" "$REPO/install.ps1" "$T/"
+(cd "$REPO" && "${RS[@]}" embed -root "$T" >/dev/null)
+(cd "$REPO" && "${RS[@]}" pins -dir "$OUT/helpers" -write "$T/install.sh" >/dev/null)
+cp "$T/install.sh" "$OUT/install.rotated.sh"
+cp "$T/install.ps1" "$OUT/install.rotated.ps1"
 # Installers that trust no key at all (the repository's copies may hold the
 # real release keys).
 rm -f "$T/internal/release/keys"/*.pem

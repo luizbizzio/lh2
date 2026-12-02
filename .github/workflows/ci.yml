@@ -51,6 +51,21 @@ jobs:
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           "$(go env GOPATH)/bin/staticcheck" ./...
           GOOS=js GOARCH=wasm "$(go env GOPATH)/bin/staticcheck" ./cmd/connect-wasm ./internal/connect
+      - name: Fuzz (every fuzz target, 20 s each)
+        run: |
+          grep -rlE --include='*_test.go' '^func Fuzz' . | while read -r f; do
+            pkg=$(dirname "$f")
+            for t in $(sed -n 's/^func \(Fuzz[A-Za-z0-9_]*\)(.*/\1/p' "$f"); do
+              echo "== $pkg $t"
+              go test "$pkg" -run '^$' -fuzz "^$t\$" -fuzztime 20s
+            done
+          done
+      - name: lh-verify (standard library only; install.sh pins match a reproducible build)
+        run: |
+          deps=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./cmd/lh-verify)
+          [ "$deps" = "github.com/luizbizzio/local-https/cmd/lh-verify" ] || { echo "::error::lh-verify imports: $deps"; exit 1; }
+          bash tools/release/build-helpers.sh "$RUNNER_TEMP/helpers" >/dev/null
+          go run ./tools/releasesign pins -dir "$RUNNER_TEMP/helpers" -check install.sh
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: No OpenSSL in non-test code

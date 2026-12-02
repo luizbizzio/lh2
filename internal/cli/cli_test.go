@@ -381,3 +381,39 @@ func TestRecordAddress(t *testing.T) {
 		t.Logf("interfaces unavailable here: %v", err)
 	}
 }
+
+// TestInstallRecommendsOfflineRoot: the install recommends taking the Root
+// CA key offline and offers it interactively, but never requires it.
+func TestInstallRecommendsOfflineRoot(t *testing.T) {
+	h := newHarness(t)
+	code, out, errOut := h.run("--install", "--domain", "home.lan")
+	if code != 0 || !strings.Contains(out, "Recommended: keep the Root CA key offline") || !strings.Contains(out, "local-https --offline-root") {
+		t.Fatalf("non-interactive install must recommend an offline root: %d\n%s%s", code, out, errOut)
+	}
+	interactive := func(answers string) (string, *App) {
+		var o, e bytes.Buffer
+		a := h.app(&o, &e)
+		a.StdinTTY = true
+		a.Stdin = strings.NewReader(answers)
+		a.Getenv = func(string) string { return "" }
+		a.setupUI(nil)
+		a.recommendOfflineRoot()
+		return o.String() + e.String(), a
+	}
+	rootKey := filepath.Join(h.paths.CADir, "root.key")
+	if _, err := os.Stat(rootKey); err != nil {
+		t.Fatalf("root key expected online after install: %v", err)
+	}
+	if out, _ := interactive("\n"); !strings.Contains(out, "(y/N)") || !strings.Contains(out, "You can do it any time") {
+		t.Fatalf("the default answer must be no:\n%s", out)
+	}
+	// Yes starts the guided procedure; without a verified backup it stops
+	// and the root key stays.
+	out, _ = interactive("y\n")
+	if !strings.Contains(out, "Take the Root CA key offline") || !strings.Contains(out, "still on this host") {
+		t.Fatalf("yes must start the guided procedure, which cannot finish here:\n%s", out)
+	}
+	if _, err := os.Stat(rootKey); err != nil {
+		t.Fatal("the root key must never be removed without a verified backup")
+	}
+}

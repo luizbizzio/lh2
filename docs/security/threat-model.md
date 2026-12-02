@@ -50,7 +50,7 @@ Trust boundaries:
 - **Mitigations:**
   - an independent key per service (new installs);
   - a new key on every issuance (default);
-  - short validity (30 days by default, configurable shorter; 40 days on migrated installs);
+  - short validity (7 days by default, renewed at 3 days; configurable from 1 to 90 days; 40 days on migrated installs);
   - `--recover` replaces it and records it in the ledger;
   - deployed copies are readable only by the owning service account.
 - **Residual:** the attacker can impersonate that service until the certificate expires. Most clients do not check revocation for private CAs, and renewal does **not** invalidate older certificates. Copying a key is not detectable.

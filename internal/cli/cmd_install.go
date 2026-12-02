@@ -172,8 +172,33 @@ func (a *App) cmdInstall(o *opts) int {
 		return code
 	}
 	a.offerRootBackup(cfg)
+	a.recommendOfflineRoot()
 	a.ui.OK("Done.")
 	return ExitOK
+}
+
+// recommendOfflineRoot recommends keeping the Root CA key off this host
+// (ADR 0004) and, interactively, offers to start the guided procedure. It is
+// never required: an online root keeps everything working.
+func (a *App) recommendOfflineRoot() {
+	a.ui.Println("")
+	a.ui.Step("Recommended: keep the Root CA key offline")
+	a.ui.Println("Service certificates renew with the intermediate CA, so the Root CA key is not")
+	a.ui.Println("needed day to day. Kept on removable storage instead of this host, it cannot be")
+	a.ui.Println("copied by someone who breaks into the host. About once a year you renew the")
+	a.ui.Println("intermediate CA with it (local-https --renew-intermediate); Local HTTPS warns you")
+	a.ui.Println("weeks ahead. This is optional.")
+	if !a.ui.interactive {
+		a.ui.Info("To do it later: sudo local-https --offline-root")
+		return
+	}
+	if !a.ui.Confirm("Take the Root CA key offline now (guided, a verified backup comes first)?", false) {
+		a.ui.Info("You can do it any time: sudo local-https --offline-root")
+		return
+	}
+	if code := a.cmdOfflineRoot(&opts{values: map[string][]string{}, flags: map[string]bool{}}); code != ExitOK {
+		a.ui.Warn("The Root CA key is still on this host. You can try again: sudo local-https --offline-root")
+	}
 }
 
 // offerRootBackup offers an encrypted Root CA key backup right after a

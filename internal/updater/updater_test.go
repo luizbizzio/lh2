@@ -199,3 +199,103 @@ func TestApplyFailuresLeaveTheBinary(t *testing.T) {
 	}
 	unchanged(u)
 }
+
+// TestTamperedManifestAndSignature: a manifest or signature changed after
+// signing, a signature moved to another manifest, and an older signed
+// release served as the latest are all refused.
+func TestTamperedManifestAndSignature(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "2.0.1", []byte("binary 2.0.1"))
+	signed := f.files["manifest.json"]
+	sig := f.files["manifest.json.sig"]
+
+	// The version raised after signing (to win the downgrade check).
+	f.files["manifest.json"] = []byte(strings.Replace(string(signed), `"version": "2.0.1"`, `"version": "2.0.9"`, 1))
+	if _, err := f.updater(t, "2.0.0").Check(ctx); !errors.Is(err, release.ErrBadSignature) {
+		t.Fatalf("modified manifest: %v", err)
+	}
+	// The hash of the binary replaced after signing.
+	f.files["manifest.json"] = []byte(strings.Replace(string(signed), `"sha256": "`, `"sha256": "0`, 1)[:len(signed)])
+	if _, err := f.updater(t, "2.0.0").Check(ctx); !errors.Is(err, release.ErrBadSignature) {
+		t.Fatalf("modified hash: %v", err)
+	}
+	f.files["manifest.json"] = signed
+	for name, bad := range map[string][]byte{
+		"truncated": sig[:len(sig)-2],
+		"garbage":   []byte("not a signature"),
+		"empty":     {},
+	} {
+		f.files["manifest.json.sig"] = bad
+		if _, err := f.updater(t, "2.0.0").Check(ctx); err == nil {
+			t.Errorf("%s signature accepted", name)
+		}
+	}
+	// A valid signature of another release does not cover this manifest.
+	g := newFixture(t, "2.0.2", []byte("binary 2.0.2"))
+	f.files["manifest.json.sig"] = g.files["manifest.json.sig"]
+	u := f.updater(t, "2.0.0")
+	u.Keys = append(u.Keys, &g.key.PublicKey)
+	if _, err := u.Check(ctx); !errors.Is(err, release.ErrBadSignature) {
+		t.Fatalf("signature of another manifest: %v", err)
+	}
+	// An older, correctly signed release served as "latest" is not offered.
+	f.files["manifest.json.sig"] = sig
+	if p, err := f.updater(t, "2.0.5").Check(ctx); err != nil || p.Newer {
+		t.Fatalf("an older signed release must not be offered: %+v %v", p, err)
+	}
+}
+
+// TestKeyRotationAndCompromiseRecovery follows docs/release/signing.md with
+// three keys: primary P, backup B and a new key N.
+func TestKeyRotationAndCompromiseRecovery(t *testing.T) {
+	ctx := context.Background()
+	key := func() *ecdsa.PrivateKey { k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader); return k }
+	P, B, N := key(), key(), key()
+	trust := func(ks ...*ecdsa.PrivateKey) []*ecdsa.PublicKey {
+		var out []*ecdsa.PublicKey
+		for _, k := range ks {
+			out = append(out, &k.PublicKey)
+		}
+		return out
+	}
+	f := newFixture(t, "2.0.0", []byte("binary 2.0.0"))
+	check := func(installed string, keys []*ecdsa.PublicKey) (*Plan, error) {
+		u := f.updater(t, installed)
+		u.Keys = keys
+		return u.Check(ctx)
+	}
+
+	// Normal operation: 2.0.0 trusts P and B; releases are signed with P.
+	f.publish(t, "2.0.1", []byte("binary 2.0.1"), P)
+	if p, err := check("2.0.0", trust(P, B)); err != nil || !p.Newer || p.KeyID != release.KeyID(&P.PublicKey) {
+		t.Fatalf("release signed by the primary: %+v %v", p, err)
+	}
+	// A key not yet shipped in a release is not trusted, however it signs.
+	f.publish(t, "2.0.2", []byte("binary 2.0.2"), N)
+	if _, err := check("2.0.1", trust(P, B)); !errors.Is(err, release.ErrBadSignature) {
+		t.Fatalf("a key no installed binary knows must be refused: %v", err)
+	}
+
+	// Primary compromised: the recovery release is signed with the backup
+	// key, and its binary trusts B and a new key N, no longer P.
+	f.publish(t, "2.0.2", []byte("binary 2.0.2"), B)
+	if p, err := check("2.0.1", trust(P, B)); err != nil || !p.Newer || p.KeyID != release.KeyID(&B.PublicKey) {
+		t.Fatalf("recovery release signed by the backup key: %+v %v", p, err)
+	}
+	// After that update, anything signed with the stolen primary is refused.
+	f.publish(t, "2.0.3", []byte("binary 2.0.3"), P)
+	if _, err := check("2.0.2", trust(B, N)); !errors.Is(err, release.ErrBadSignature) {
+		t.Fatalf("a release signed with the revoked primary must be refused: %v", err)
+	}
+	// Known limit (documented): a binary that has not updated yet still
+	// trusts P, so an attacker who controls the download location could
+	// serve it a P-signed release. Users must update promptly.
+	if p, err := check("2.0.1", trust(P, B)); err != nil || !p.Newer {
+		t.Fatalf("documented limit changed: %+v %v", p, err)
+	}
+	// The new key signs from now on.
+	f.publish(t, "2.0.4", []byte("binary 2.0.4"), N)
+	if p, err := check("2.0.2", trust(B, N)); err != nil || !p.Newer || p.KeyID != release.KeyID(&N.PublicKey) {
+		t.Fatalf("release signed by the new key: %+v %v", p, err)
+	}
+}

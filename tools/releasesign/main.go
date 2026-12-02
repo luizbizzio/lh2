@@ -413,6 +413,7 @@ func pins(args []string) error {
 	fs := flag.NewFlagSet("pins", flag.ExitOnError)
 	dir := fs.String("dir", "", "directory with lh-verify-<os>-<arch> binaries")
 	write := fs.String("write", "", "update the pin block in this install.sh instead of printing it")
+	check := fs.String("check", "", "fail unless the pin block in this install.sh matches the binaries")
 	_ = fs.Parse(args)
 	entries, err := os.ReadDir(*dir)
 	if err != nil {
@@ -433,11 +434,18 @@ func pins(args []string) error {
 		lines = append(lines, fmt.Sprintf("LH_VERIFY_SHA256_%s=%s", v, hex.EncodeToString(sum[:])))
 	}
 	sort.Strings(lines)
-	if *write == "" {
+	if len(lines) == 0 {
+		return fmt.Errorf("%s: no lh-verify-* binaries", *dir)
+	}
+	target := *write
+	if *check != "" {
+		target = *check
+	}
+	if target == "" {
 		fmt.Println(strings.Join(lines, "\n"))
 		return nil
 	}
-	b, err := os.ReadFile(*write)
+	b, err := os.ReadFile(target)
 	if err != nil {
 		return err
 	}
@@ -446,9 +454,17 @@ func pins(args []string) error {
 	end := "# END LH-VERIFY PINS"
 	bi, ei := strings.Index(s, begin), strings.Index(s, end)
 	if bi < 0 || ei < bi {
-		return fmt.Errorf("%s: pin markers not found", *write)
+		return fmt.Errorf("%s: pin markers not found", target)
 	}
-	out := s[:bi+len(begin)] + strings.Join(lines, "\n") + "\n" + s[ei:]
+	want := strings.Join(lines, "\n") + "\n"
+	if *check != "" {
+		if s[bi+len(begin):ei] != want {
+			return fmt.Errorf("%s: the lh-verify pins do not match these binaries; expected:\n%s", target, want)
+		}
+		fmt.Printf("%s: %d lh-verify pins match\n", target, len(lines))
+		return nil
+	}
+	out := s[:bi+len(begin)] + want + s[ei:]
 	if err := os.WriteFile(*write, []byte(out), 0o644); err != nil {
 		return err
 	}

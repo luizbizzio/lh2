@@ -263,7 +263,7 @@ func NewStandard(domain string) *Config {
 		},
 		Network: Network{TrustedPrefixes: slices.Clone(DefaultTrustedPrefixes)},
 		Policy: Policy{
-			LeafValidity: Duration(30 * day), RenewBefore: Duration(10 * day),
+			LeafValidity: Duration(7 * day), RenewBefore: Duration(3 * day),
 			CheckInterval: Duration(12 * time.Hour), Jitter: Duration(time.Hour),
 			RotateKey: &t, PFXProfile: string(formats.PFXModern2023),
 			RestartWindow: DefaultRestartWindow,
