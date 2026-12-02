@@ -16,7 +16,6 @@ import (
 
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/discovery"
-	"github.com/luizbizzio/local-https/internal/formats"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/pki"
 	"github.com/luizbizzio/local-https/internal/state"
@@ -94,11 +93,9 @@ func (a *App) cmdInstall(o *opts) int {
 	cfg.Issuer.ScopeDNS = scopeNames(cfg, host)
 
 	for _, p := range discovery.GlobalIPv6Prefixes(host.Addrs, cfg.TrustedPrefixes()) {
-		if a.ui.Confirm(fmt.Sprintf("Trust the global IPv6 prefix %s for certificate addresses?", p), false) {
-			cfg.Network.TrustedPrefixes = append(cfg.Network.TrustedPrefixes, p.String())
-		} else {
-			a.ui.Info("Not trusting %s; add it later in %s (network.trusted_prefixes).", p, a.Paths.ConfigFile)
-		}
+		// Not asked: devices reach the host by name or private address, and a
+		// provider's prefix changes. Whoever needs it adds it to the config.
+		a.ui.Info("The global IPv6 prefix %s is not in the certificate. To add it: network.trusted_prefixes in %s.", p, a.Paths.ConfigFile)
 	}
 	if err := cfg.Validate(); err != nil {
 		a.ui.Error("invalid configuration: %v", err)
@@ -170,18 +167,12 @@ func (a *App) cmdInstall(o *opts) int {
 	a.ui.Step("Install the Root CA on your devices (one-time trust decision)")
 	a.ui.KV("Root CA file", a.Paths.PublicRoot)
 	a.ui.KV("SHA-256 fingerprint", pki.FingerprintColon(is.Root))
-	a.ui.Println("Compare this fingerprint with the one your device shows before trusting it.")
-	a.ui.Println("")
-	a.ui.Printf("%s", formats.EncodeCertificatesPEM(is.Root))
-	a.ui.Println("")
-	a.ui.Info("Next: add a certificate for a service, for example:")
-	a.ui.Println("  local-https --add-cert web --out bundle:/etc/myservice/tls.pem --owner root --mode 0640")
+	a.ui.Println("A device must show exactly this fingerprint before you trust the root.")
 	scheduled := a.ensureScheduler(cfg)
 	if code := a.configureIntegrations(context.Background(), cfg, o); code != ExitOK {
 		return code
 	}
-	a.offerRootBackup(cfg)
-	a.recommendOfflineRoot()
+	a.printInstallNextSteps()
 	if !scheduled {
 		a.ui.Error("Installed, but without automatic renewal (see above).")
 		return ExitError
@@ -190,51 +181,19 @@ func (a *App) cmdInstall(o *opts) int {
 	return ExitOK
 }
 
-// recommendOfflineRoot recommends keeping the Root CA key off this host
-// (ADR 0004) and, interactively, offers to start the guided procedure. It is
-// never required: an online root keeps everything working.
-func (a *App) recommendOfflineRoot() {
+// printInstallNextSteps ends a new installation with what to do next. Nothing
+// here asks a question: a backup of the Root CA key needs a passphrase, so it
+// is offered, never forced, and the root offline is a separate, later choice
+// (docs/security/root-key.md).
+func (a *App) printInstallNextSteps() {
 	a.ui.Println("")
-	a.ui.Step("Recommended: keep the Root CA key offline")
-	a.ui.Println("Service certificates renew with the intermediate CA, so the Root CA key is not")
-	a.ui.Println("needed day to day. Kept on removable storage instead of this host, it cannot be")
-	a.ui.Println("copied by someone who breaks into the host. About once a year you renew the")
-	a.ui.Println("intermediate CA with it (local-https --renew-intermediate); Local HTTPS warns you")
-	a.ui.Println("weeks ahead. This is optional.")
-	if !a.ui.interactive {
-		a.ui.Info("To do it later: sudo local-https --offline-root")
-		return
-	}
-	if !a.ui.Confirm("Take the Root CA key offline now (guided, a verified backup comes first)?", false) {
-		a.ui.Info("You can do it any time: sudo local-https --offline-root")
-		return
-	}
-	if code := a.cmdOfflineRoot(&opts{values: map[string][]string{}, flags: map[string]bool{}}); code != ExitOK {
-		a.ui.Warn("The Root CA key is still on this host. You can try again: sudo local-https --offline-root")
-	}
-}
-
-// offerRootBackup offers an encrypted Root CA key backup right after a
-// new installation (interactive only); non-interactive installations get
-// the reminder from --status and --doctor.
-func (a *App) offerRootBackup(cfg *config.Config) {
-	if !a.ui.interactive {
-		a.ui.Info("Make an encrypted backup of the Root CA key: local-https --backup-root")
-		return
-	}
-	a.ui.Println("")
-	a.ui.Step("Root CA key backup")
-	a.ui.Println("If this host is lost, the backup lets you keep the root your devices trust.")
-	if !a.ui.Confirm("Write an encrypted backup of the Root CA key now?", true) {
-		a.ui.Info("You can do it later: local-https --backup-root")
-		return
-	}
-	a.withLock(func() int {
-		if rec, _ := a.backupRoot(cfg, &opts{values: map[string][]string{}, flags: map[string]bool{}}); rec != nil {
-			a.printRootBackupAdvice(rec)
-		}
-		return ExitOK
-	})
+	a.ui.Step("Next")
+	a.ui.Println("1. Trust the Root CA on each device that opens your services:")
+	a.ui.Println("     local-https --connect      (a link and the fingerprint, for phones and computers)")
+	a.ui.Println("     or copy " + a.Paths.PublicRoot)
+	a.ui.Println("2. Check everything:  local-https --status")
+	a.ui.Println("Optional, if you want a safety copy of the Root CA key:")
+	a.ui.Println("     local-https --backup-root")
 }
 
 // parseOutput parses "<format>:<path>". The first colon separates them, so

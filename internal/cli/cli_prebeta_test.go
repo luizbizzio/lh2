@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -956,5 +957,70 @@ func TestUpdateAcceptsPrereleaseOnlyFromExplicitBase(t *testing.T) {
 	u, err = h.app(new(bytes.Buffer), new(bytes.Buffer)).newUpdater()
 	if err != nil || !u.AllowPrerelease {
 		t.Fatalf("an explicit base allows a pre-release: %v", err)
+	}
+}
+
+// The wait shows progress: a plain line outside a terminal, and fn's error
+// is returned either way.
+func TestWaitReportsAndReturnsTheError(t *testing.T) {
+	var o bytes.Buffer
+	u := &ui{out: &o, err: &o}
+	want := errors.New("boom")
+	if err := u.Wait("Waiting for the service", func() error { return want }); !errors.Is(err, want) {
+		t.Fatalf("Wait must return fn's error: %v", err)
+	}
+	if !strings.Contains(o.String(), "Waiting for the service") {
+		t.Fatalf("no progress line: %q", o.String())
+	}
+}
+
+// A closed port is noticed at once (not after 90 seconds), an open one too.
+func TestWaitPort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !waitPort(context.Background(), ln.Addr().String(), 3*time.Second) {
+		t.Fatal("an open port must be found")
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	start := time.Now()
+	if waitPort(context.Background(), addr, 1500*time.Millisecond) {
+		t.Fatal("a closed port must not be reported open")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("waiting for a closed port took too long")
+	}
+}
+
+// Technitium is touched only after a yes (interactive), or when its login
+// was given to a non-interactive run; an already configured host is kept
+// in sync without a question.
+func TestConfirmTechnitium(t *testing.T) {
+	h := newHarness(t)
+	cfg := &config.Config{}
+	ask := func(input string, interactive bool, env map[string]string) bool {
+		var o bytes.Buffer
+		a := h.app(&o, &o)
+		a.Getenv = func(k string) string { return env[k] }
+		a.ui = &ui{out: &o, err: &o, in: bufio.NewReader(strings.NewReader(input)), interactive: interactive}
+		return a.confirmTechnitium(cfg)
+	}
+	if ask("", true, nil) || ask("n\n", true, nil) || ask("\n", true, nil) {
+		t.Fatal("anything but an explicit yes must leave Technitium alone")
+	}
+	if !ask("y\n", true, nil) {
+		t.Fatal("yes must go on")
+	}
+	if ask("", false, nil) {
+		t.Fatal("a non-interactive run without the login must leave Technitium alone")
+	}
+	if !ask("", false, map[string]string{"LOCAL_HTTPS_TECH_PASS": "dummy"}) {
+		t.Fatal("a non-interactive run that was given the login goes on")
+	}
+	cfg.Certificates = []config.Certificate{{ID: "technitium", Kind: config.KindTechnitium}}
+	if !ask("", false, nil) {
+		t.Fatal("an installation that already uses it stays in sync without a question")
 	}
 }

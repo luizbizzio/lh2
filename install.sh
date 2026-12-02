@@ -271,7 +271,7 @@ main() {
   nkeys=$(write_keys)
   [ "$nkeys" -gt 0 ] || die "this installer contains no trusted release keys (development copy); nothing can be verified, so nothing is installed"
 
-  info "Local HTTPS installer $INSTALLER_VERSION: downloading the release manifest from $BASE"
+  info "Local HTTPS installer: downloading the release manifest from $BASE"
   if [ -z "$REQ" ] && [ -z "${LOCAL_HTTPS_RELEASE_BASE:-}" ]; then
     FETCH_HINT=" (no stable release may be published yet; a pre-release is installed only with LOCAL_HTTPS_VERSION=X.Y.Z-label)"
   fi

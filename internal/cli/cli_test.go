@@ -143,7 +143,7 @@ func TestEndToEndStandard(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("install: %d\n%s\n%s", code, out, errOut)
 	}
-	for _, want := range []string{"ONLINE", "ANY website", "do NOT limit the root key", "BEGIN CERTIFICATE"} {
+	for _, want := range []string{"ONLINE", "ANY website", "do NOT limit the root key", "fingerprint"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("install output lacks %q:\n%s", want, out)
 		}
@@ -390,38 +390,27 @@ func TestRecordAddress(t *testing.T) {
 	}
 }
 
-// TestInstallRecommendsOfflineRoot: the install recommends taking the Root
-// CA key offline and offers it interactively, but never requires it.
-func TestInstallRecommendsOfflineRoot(t *testing.T) {
+// TestInstallIsSimple: a new installation asks no question about backups,
+// passphrases or the offline root, prints no certificate, says what to do
+// next, and never removes the root key.
+func TestInstallIsSimple(t *testing.T) {
 	h := newHarness(t)
 	code, out, errOut := h.run("--install", "--domain", "home.lan")
-	if code != 0 || !strings.Contains(out, "Recommended: keep the Root CA key offline") || !strings.Contains(out, "local-https --offline-root") {
-		t.Fatalf("non-interactive install must recommend an offline root: %d\n%s%s", code, out, errOut)
+	if code != 0 {
+		t.Fatalf("install: %d\n%s%s", code, out, errOut)
 	}
-	interactive := func(answers string) (string, *App) {
-		var o, e bytes.Buffer
-		a := h.app(&o, &e)
-		a.StdinTTY = true
-		a.Stdin = strings.NewReader(answers)
-		a.Getenv = func(string) string { return "" }
-		a.setupUI(nil)
-		a.recommendOfflineRoot()
-		return o.String() + e.String(), a
+	all := out + errOut
+	for _, want := range []string{"local-https --connect", "local-https --status", "local-https --backup-root", "exactly this fingerprint"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("install output lacks %q:\n%s", want, all)
+		}
 	}
-	rootKey := filepath.Join(h.paths.CADir, "root.key")
-	if _, err := os.Stat(rootKey); err != nil {
-		t.Fatalf("root key expected online after install: %v", err)
+	for _, bad := range []string{"BEGIN CERTIFICATE", "Recommended: keep the Root CA key offline", "passphrase", "Passphrase"} {
+		if strings.Contains(all, bad) {
+			t.Fatalf("install output must not contain %q:\n%s", bad, all)
+		}
 	}
-	if out, _ := interactive("\n"); !strings.Contains(out, "(y/N)") || !strings.Contains(out, "You can do it any time") {
-		t.Fatalf("the default answer must be no:\n%s", out)
-	}
-	// Yes starts the guided procedure; without a verified backup it stops
-	// and the root key stays.
-	out, _ = interactive("y\n")
-	if !strings.Contains(out, "Take the Root CA key offline") || !strings.Contains(out, "still on this host") {
-		t.Fatalf("yes must start the guided procedure, which cannot finish here:\n%s", out)
-	}
-	if _, err := os.Stat(rootKey); err != nil {
-		t.Fatal("the root key must never be removed without a verified backup")
+	if _, err := os.Stat(filepath.Join(h.paths.CADir, "root.key")); err != nil {
+		t.Fatalf("the root key stays online after install: %v", err)
 	}
 }

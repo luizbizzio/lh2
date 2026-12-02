@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/config"
-	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/integrations/pihole"
 	"github.com/luizbizzio/local-https/internal/integrations/technitium"
 	"github.com/luizbizzio/local-https/internal/keystore"
@@ -196,12 +195,14 @@ func (a *App) configureIntegrations(ctx context.Context, cfg *config.Config, o *
 	tech := technitium.Detect(ctx, svcs, a.unitDir())
 	if tech.Present {
 		a.ui.OK("Technitium detected.")
-		id, err := a.prepareTechnitium(ctx, cfg, tech)
-		if err != nil {
-			a.ui.Error("Technitium: %v", err)
-			return ExitError
+		if a.confirmTechnitium(cfg) {
+			id, err := a.prepareTechnitium(ctx, cfg, tech)
+			if err != nil {
+				a.ui.Error("Technitium: %v", err)
+				return ExitError
+			}
+			techID = id
 		}
-		techID = id
 	}
 	agID, err := a.prepareAdGuard(ctx, cfg, svcs)
 	if err != nil {
@@ -562,11 +563,7 @@ func (a *App) applyTechnitiumTLS(ctx context.Context, cfg *config.Config, id str
 		}
 		root, _, _ := a.loadRoot(installation{kind: installV2, cfg: cfg})
 		if leaf := a.currentLeaf(cfg, id); leaf != nil && root != nil {
-			if err := deploy.WaitForCertificate(ctx, addr, cfg.Identity.Domain, root, leaf, 2*time.Second, 90*time.Second); err != nil {
-				a.ui.Warn("Technitium does not serve the new certificate yet: %v", err)
-			} else {
-				a.ui.OK("Technitium serves the Local HTTPS certificate on %s.", addr)
-			}
+			a.waitForTechnitium(ctx, addr, cfg.Identity.Domain, root, leaf)
 		}
 	}
 	a.ui.Info("On renew, local-https updates: %s (Technitium reloads it automatically).", pfxPath)

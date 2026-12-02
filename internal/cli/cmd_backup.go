@@ -371,7 +371,7 @@ func (a *App) backupRoot(cfg *config.Config, o *opts) (*state.BackupRecord, int)
 	}
 	certSlot, keySlot := rootSlotNames(cfg.Profile)
 	fp := pki.FingerprintHex(root)
-	path, err := a.backupOutput(o, fmt.Sprintf("local-https-root-%s-%s.age", fp[:8], a.Now().UTC().Format("20060102")))
+	path, err := a.backupOutput(o, fmt.Sprintf("local-https-root-%s-%s.age", fp[:8], a.Now().UTC().Format("20060102-150405")))
 	if err != nil {
 		a.ui.Error("%v", err)
 		return nil, ExitError
