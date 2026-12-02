@@ -65,7 +65,8 @@ sudo local-https --doctor           # checks everything and suggests fixes
 `--renew`, `--force-renew`, `--check`, `--status`, `--configure`, `--domain`,
 `--print-ca`, `--print-pfx-pass`, `--rotate-pfx-pass`, `--update`,
 `--uninstall`, `--purge-certs`, `--yes`) behave as before, including exit
-codes.
+codes, with one deliberate change: `--uninstall` exits 1 when something
+could not be removed, instead of reporting success.
 
 ## What 2.0 adds
 

@@ -25,6 +25,7 @@ import (
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/pki"
 	"github.com/luizbizzio/local-https/internal/platform"
+	"github.com/luizbizzio/local-https/internal/scheduler"
 	"github.com/luizbizzio/local-https/internal/updater"
 )
 
@@ -56,6 +57,7 @@ type harness struct {
 	runner *noTools
 	sched  func(context.Context) (string, error)
 	upd    func() (*updater.Updater, error)
+	hsched func() scheduler.Installer
 }
 
 func newHarness(t *testing.T) *harness {
@@ -82,6 +84,7 @@ func (h *harness) app(stdout, stderr *bytes.Buffer) *App {
 		Scheduler:      h.sched,
 		Executable:     func() (string, error) { return filepath.Join(h.root, "local-https"), nil },
 		Updater:        h.upd,
+		HostScheduler:  h.hsched,
 	}
 }
 

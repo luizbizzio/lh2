@@ -45,6 +45,31 @@ func TestLookPathRefusesRelativeAndUntrusted(t *testing.T) {
 	}
 }
 
+// R22-01: a relative extra directory is resolved against the working
+// directory, which may belong to another user; it is never searched.
+func TestLookPathIgnoresRelativeExtraDirs(t *testing.T) {
+	wd := t.TempDir()
+	t.Chdir(wd)
+	rel := `C:\Program Files\Tailscale`
+	if runtime.GOOS == "windows" {
+		rel = `Program Files\Tailscale`
+	}
+	name := "lh-test-planted-cmd"
+	if err := os.MkdirAll(filepath.Join(wd, rel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(wd, rel, name)
+	if runtime.GOOS == "windows" {
+		p += ".exe"
+	}
+	if err := os.WriteFile(p, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := (System{ExtraDirs: []string{rel}}).LookPath(name); err == nil {
+		t.Fatalf("a command planted under a relative directory was found: %s", got)
+	}
+}
+
 func TestEnvIsMinimal(t *testing.T) {
 	t.Setenv("LOCAL_HTTPS_TECH_PASS", "should-not-leak")
 	for _, kv := range Env() {

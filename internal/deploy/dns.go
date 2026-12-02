@@ -75,6 +75,29 @@ func buildQuery(id uint16, name string) ([]byte, error) {
 // WaitForDNS polls until the DNS server at addr answers, and returns how
 // long it took since start. It is used to measure the DNS gap caused by a
 // service restart.
+// RestartDNSService restarts a DNS server with restart and waits for its
+// DNS listener at addr. DNS that answered before the restart but not
+// within timeout after it is an error, so a deployment cannot report
+// success while DNS is down (R21-02); DNS that was not answering before
+// (another address, already down) only produces a warning.
+func RestartDNSService(ctx context.Context, addr string, timeout time.Duration, restart func() error) (gap time.Duration, warning string, err error) {
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	wasUp := ProbeDNS(pctx, addr, "localhost") == nil
+	cancel()
+	start := time.Now()
+	if err := restart(); err != nil {
+		return 0, "", err
+	}
+	gap, werr := WaitForDNS(ctx, addr, "localhost", start, timeout)
+	if werr == nil {
+		return gap, "", nil
+	}
+	if wasUp {
+		return gap, "", fmt.Errorf("DNS answered on %s before the restart but not within %s after it", addr, timeout)
+	}
+	return gap, "DNS did not answer on " + addr + " after the restart (it did not answer before it either)", nil
+}
+
 func WaitForDNS(ctx context.Context, addr, name string, start time.Time, timeout time.Duration) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

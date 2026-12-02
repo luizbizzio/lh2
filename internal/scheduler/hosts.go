@@ -134,9 +134,17 @@ const TaskName = `\Local HTTPS\Renew`
 type Windows struct {
 	Runner execx.Runner
 	Binary string
-	// TempDir holds the task XML while schtasks reads it (default: the
-	// system temporary directory).
+	// TempDir holds the task XML while schtasks reads it (default: "task"
+	// in the state directory). It is given a protected DACL (SYSTEM and
+	// Administrators only) first: the XML defines a task that runs as
+	// SYSTEM, so no unelevated process, not even one of the administrator
+	// who runs the installation, may replace it before schtasks reads it
+	// (R19-04). The user's %TEMP% does not give that protection.
 	TempDir string
+	// DirSpec and FileSpec protect TempDir and the XML (default: private,
+	// SYSTEM and Administrators only on Windows; tests add their own user).
+	DirSpec  *keystore.DirSpec
+	FileSpec *keystore.FileSpec
 }
 
 // TaskXML runs --renew at 03:15 and 15:15 with a random delay of up to an
@@ -196,18 +204,24 @@ func utf16File(s string) []byte {
 func (w Windows) Install(ctx context.Context) (string, error) {
 	dir := w.TempDir
 	if dir == "" {
-		dir = os.TempDir()
+		dir = filepath.Join(platform.Default().StateDir, "task")
 	}
-	f, err := os.CreateTemp(dir, "local-https-task-*.xml")
-	if err != nil {
+	ds, fs := keystore.PrivateDir(), keystore.Private()
+	if w.DirSpec != nil {
+		ds = *w.DirSpec
+	}
+	if w.FileSpec != nil {
+		fs = *w.FileSpec
+	}
+	if err := keystore.EnsureDir(dir, ds); err != nil {
 		return "", err
 	}
-	defer os.Remove(f.Name())
-	_, werr := f.Write(utf16File(TaskXML(w.Binary)))
-	if err := errors.Join(werr, f.Close()); err != nil {
+	xmlPath := filepath.Join(dir, "renew-task.xml")
+	if err := keystore.WriteFileAtomic(xmlPath, utf16File(TaskXML(w.Binary)), fs); err != nil {
 		return "", err
 	}
-	if res, err := w.Runner.Run(ctx, "schtasks.exe", "/Create", "/TN", TaskName, "/XML", f.Name(), "/F"); err != nil {
+	defer func() { _ = keystore.RemoveFile(xmlPath) }()
+	if res, err := w.Runner.Run(ctx, "schtasks.exe", "/Create", "/TN", TaskName, "/XML", xmlPath, "/F"); err != nil {
 		return "", fmt.Errorf("schtasks /Create: %v %s", err, strings.TrimSpace(string(res.Stderr)))
 	}
 	if w.Detect(ctx) != "task-scheduler" {

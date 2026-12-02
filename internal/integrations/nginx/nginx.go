@@ -97,6 +97,16 @@ func Includes(dump []byte) bool {
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
+		// "nginx -T" names every file it loaded, however it was included
+		// (wildcards, several directives on a line, a directive split over
+		// lines): this is the reliable evidence (R31-01).
+		if f, ok := strings.CutPrefix(line, "# configuration file "); ok {
+			f = strings.TrimSuffix(f, ":")
+			if f == SnippetName || strings.HasSuffix(f, "/"+SnippetName) || strings.HasSuffix(f, `\`+SnippetName) {
+				return true
+			}
+			continue
+		}
 		if i := strings.IndexByte(line, '#'); i >= 0 {
 			line = strings.TrimSpace(line[:i])
 		}

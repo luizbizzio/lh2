@@ -33,6 +33,7 @@ type fakeService struct {
 	failApply     bool
 	failVerify    bool
 	failNextVerif int // number of upcoming Verify calls that fail
+	failRestores  int // number of upcoming Restore calls that fail
 	served        *x509.Certificate
 	applies       int
 	restores      int
@@ -83,6 +84,10 @@ func (f *fakeService) Verify(_ context.Context, want, _ *x509.Certificate) error
 
 func (f *fakeService) Restore(_ context.Context, s map[string]string) error {
 	f.restores++
+	if f.failRestores > 0 {
+		f.failRestores--
+		return errors.New("restart failed during restore")
+	}
 	f.setting = s["setting"]
 	f.load()
 	return nil
@@ -386,5 +391,39 @@ func TestDamagedLedgerBlocksRestoreButNotRenewal(t *testing.T) {
 	rs, _ = e3.Run(context.Background(), tf.host, nil)
 	if rs[0].Issued || rs[0].Deployed {
 		t.Fatalf("a damaged ledger must not cause a reissue on every run: %+v", rs[0])
+	}
+}
+
+// R3-01: a rollback that cannot put everything back keeps its journal
+// entry and snapshot; the next run retries it and only then cleans up.
+func TestIncompleteRollbackKeepsRecoveryData(t *testing.T) {
+	tf := newTx(t)
+	tf.run(t, t0)
+	before := readFile(t, tf.svc.file)
+	tf.svc.failApply = true
+	tf.svc.failRestores = 1
+	r := tf.run(t, t0.Add((4*24+6)*time.Hour))
+	if r.Err == nil || r.RolledBack || !strings.Contains(r.Err.Error(), "INCOMPLETE") {
+		t.Fatalf("an incomplete rollback must be reported: %+v", r)
+	}
+	txn := tf.st.Journal["web"]
+	if txn == nil {
+		t.Fatal("the journal entry must be kept")
+	}
+	if _, err := os.Stat(txn.SnapshotDir); err != nil {
+		t.Fatalf("the snapshot must be kept: %v", err)
+	}
+	// The next run retries the recovery; with the service working again it
+	// completes, and only then is the snapshot removed.
+	tf.svc.failApply = false
+	r = tf.run(t, t0.Add((4*24+6)*time.Hour+time.Minute))
+	if tf.st.Journal["web"] != nil && tf.st.Journal["web"].Phase != state.PhaseStaged {
+		t.Fatalf("recovery must finish: %+v %+v", r, tf.st.Journal["web"])
+	}
+	if _, err := os.Stat(txn.SnapshotDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the snapshot must be removed after a complete recovery: %v", err)
+	}
+	if !bytes.Equal(readFile(t, tf.svc.file), before) || r.Recovered == "" {
+		t.Fatalf("the previous files must be back: %+v", r)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/execx"
 	"github.com/luizbizzio/local-https/internal/platform"
 )
@@ -202,4 +203,40 @@ func (f *failingLighttpd) Run(_ context.Context, name string, args ...string) (e
 		f.restarts++
 	}
 	return execx.Result{}, nil
+}
+
+// restartFails accepts the configuration test but fails every restart.
+type restartFails struct{ restarts int }
+
+func (f *restartFails) LookPath(n string) (string, error) { return "/usr/sbin/" + n, nil }
+func (f *restartFails) Run(_ context.Context, name string, args ...string) (execx.Result, error) {
+	if name == "systemctl" && len(args) > 0 && args[0] == "restart" {
+		f.restarts++
+		return execx.Result{Stderr: []byte("Job failed")}, errors.New("exit 1")
+	}
+	return execx.Result{}, nil
+}
+
+// R32-01: a failed restart is reported as attempted, so the engine's
+// rollback restarts Lighttpd with the previous files (it may be stopped).
+func TestLighttpdFailedRestartCountsAsApplied(t *testing.T) {
+	dir := t.TempDir()
+	conf := filepath.Join(dir, "lighttpd.conf")
+	rendered, err := Render([]byte(v5Config), Block("/p.pem", "pi.hole"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Configuration already in place: only the certificate files changed.
+	if err := os.WriteFile(conf, rendered, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &restartFails{}
+	l := Lighttpd{Runner: r, Services: platform.Services{Runner: r}, ConfigFile: conf, PEMPath: "/p.pem", PreferredHost: "pi.hole"}
+	rep, err := l.Apply(context.Background(), true)
+	if err == nil || !rep.Restarted {
+		t.Fatalf("a failed restart must be an error reported as attempted: %+v %v", rep, err)
+	}
+	if err := l.Restore(context.Background(), map[string]string{deploy.AppliedKey: "true"}); err == nil || r.restarts != 2 {
+		t.Fatalf("the rollback must restart Lighttpd again (restarts=%d, %v)", r.restarts, err)
+	}
 }

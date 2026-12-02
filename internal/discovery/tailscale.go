@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"runtime"
 	"strings"
 	"time"
 
@@ -35,10 +36,18 @@ type Tailscale struct {
 // ErrNoTailscale means the tailscale CLI is not installed.
 var ErrNoTailscale = errors.New("tailscale is not installed")
 
-// extra locations of the tailscale CLI outside the trusted PATH dirs.
-var tailscaleExtraDirs = []string{
-	`C:\Program Files\Tailscale`,
-	"/Applications/Tailscale.app/Contents/MacOS",
+// tailscaleExtraDirs are the locations of the tailscale CLI outside the
+// trusted PATH directories, for this operating system only. On Unix a
+// Windows path such as C:\Program Files\Tailscale is a relative name, which
+// would be resolved against the working directory (R22-01).
+func tailscaleExtraDirs(goos string) []string {
+	switch goos {
+	case "windows":
+		return []string{`C:\Program Files\Tailscale`}
+	case "darwin":
+		return []string{"/Applications/Tailscale.app/Contents/MacOS"}
+	}
+	return nil
 }
 
 // DetectTailscale runs `tailscale status --json` and extracts this node's
@@ -50,7 +59,7 @@ func DetectTailscale(ctx context.Context, r execx.Runner) (Tailscale, error) {
 		if !ok {
 			return Tailscale{}, ErrNoTailscale
 		}
-		sys.ExtraDirs = append(sys.ExtraDirs, tailscaleExtraDirs...)
+		sys.ExtraDirs = append(sys.ExtraDirs, tailscaleExtraDirs(runtime.GOOS)...)
 		if _, err := sys.LookPath("tailscale"); err != nil {
 			return Tailscale{}, ErrNoTailscale
 		}

@@ -64,7 +64,13 @@ func NewClient(base string, root *x509.Certificate, serverName string, insecureL
 		}
 		tr.TLSClientConfig = cfg
 	}
-	return &Client{BaseURL: strings.TrimSuffix(base, "/"), HTTP: &http.Client{Transport: tr, Timeout: 20 * time.Second}}, nil
+	return &Client{BaseURL: strings.TrimSuffix(base, "/"), HTTP: &http.Client{Transport: tr, Timeout: 20 * time.Second,
+		// The request body carries the password, and Go resends it on a 307
+		// or 308 redirect: never follow one, wherever it points (R3-03).
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("Technitium redirected the API request (is HTTP-to-HTTPS redirection on?); use its HTTPS address or turn the redirection off")
+		},
+	}}, nil
 }
 
 type apiResponse struct {

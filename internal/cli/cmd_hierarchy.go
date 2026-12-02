@@ -9,8 +9,10 @@ package cli
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/luizbizzio/local-https/internal/ca"
@@ -21,6 +23,7 @@ import (
 	"github.com/luizbizzio/local-https/internal/migration"
 	"github.com/luizbizzio/local-https/internal/pki"
 	"github.com/luizbizzio/local-https/internal/platform"
+	"github.com/luizbizzio/local-https/internal/secret"
 	"github.com/luizbizzio/local-https/internal/state"
 )
 
@@ -272,8 +275,10 @@ func (a *App) finishHierarchy(newRoot *x509.Certificate) int {
 	return a.withLock(func() int {
 		legacyKey := a.Paths.Legacy(platform.LegacyRootKey)
 		legacyCert := a.Paths.Legacy(platform.LegacyRootCert)
+		var oldSPKI string
 		if b, err := keystore.ReadFileSafe(legacyCert, keystore.MaxSecretFile); err == nil {
 			if old, err := formats.ParseCertificate(b); err == nil && !old.Equal(newRoot) {
+				oldSPKI, _ = pki.SPKIHash(old.PublicKey)
 				spec := a.PublicSpec
 				if mode, uid, gid, err := keystore.FileMeta(legacyCert); err == nil {
 					spec.Mode, spec.UID, spec.GID = os.FileMode(mode), uid, gid
@@ -291,6 +296,13 @@ func (a *App) finishHierarchy(newRoot *x509.Certificate) int {
 		if err := keystore.RemoveFile(legacyKey); err != nil {
 			a.ui.Error("delete the v1 root key: %v", err)
 			return ExitError
+		}
+		// The migration snapshot holds a copy of the v1 root key: it goes
+		// too, or the key is not really retired (R1-01).
+		if n, err := a.removeSnapshotKeyCopies(oldSPKI); err != nil {
+			a.ui.Warn("The copy of the v1 root key in %s could not be deleted (%v); delete it by hand.", a.Paths.SnapshotDir, err)
+		} else if n > 0 {
+			a.ui.OK("Deleted %d copy(ies) of the v1 root key kept by the migration snapshot.", n)
 		}
 		st, err := state.LoadOrNew(a.Paths.StateFile, a.Now())
 		if err == nil {
@@ -315,6 +327,45 @@ func (a *App) finishHierarchy(newRoot *x509.Certificate) int {
 		a.ui.Info("Consider an encrypted root backup and an offline root: local-https --backup-root, then --offline-root")
 		return ExitOK
 	})
+}
+
+// removeSnapshotKeyCopies deletes the copies of the key whose SPKI hash is
+// spki that v1 adoption saved in pre-migration-* snapshots. Other files of
+// the snapshot (certificates, configuration) are kept.
+func (a *App) removeSnapshotKeyCopies(spki string) (int, error) {
+	if spki == "" {
+		return 0, nil
+	}
+	dirs, err := filepath.Glob(filepath.Join(a.Paths.SnapshotDir, "pre-migration-*"))
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, d := range dirs {
+		files, _ := filepath.Glob(filepath.Join(d, "*-"+platform.LegacyRootKey))
+		for _, f := range files {
+			b, err := keystore.ReadFileSafe(f, keystore.MaxSecretFile)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			k, err := formats.ParsePrivateKeyPEM(b)
+			secret.Wipe(b)
+			if err != nil {
+				continue
+			}
+			if h, _ := pki.SPKIHash(k.Public()); h != spki {
+				continue
+			}
+			if err := keystore.RemoveFile(f); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			n++
+		}
+	}
+	return n, errors.Join(errs...)
 }
 
 // colonHex formats a hex fingerprint as AA:BB:...

@@ -173,7 +173,17 @@ func (e *Engine) PFXPassword(c *config.Certificate) (secret.Value, error) {
 	} else if v, err = secret.Random(32); err != nil {
 		return secret.Value{}, err
 	}
-	if err := keystore.EnsureDir(filepath.Dir(path), e.DirSpec); err != nil {
+	if c.Kind == config.KindLegacyV1 {
+		// v1's shared directory (0750 root:certs) also holds the files the
+		// services in the certs group read: its mode and group are never
+		// changed here, only checked (R12-01).
+		if fi, err := os.Stat(filepath.Dir(path)); err != nil || !fi.IsDir() {
+			return secret.Value{}, fmt.Errorf("the v1 certificate directory %s is missing", filepath.Dir(path))
+		}
+		if err := keystore.CheckSafeDir(filepath.Dir(path)); err != nil {
+			return secret.Value{}, err
+		}
+	} else if err := keystore.EnsureDir(filepath.Dir(path), e.DirSpec); err != nil {
 		return secret.Value{}, err
 	}
 	raw := v.Bytes()

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/luizbizzio/local-https/internal/backup"
+	"github.com/luizbizzio/local-https/internal/buildinfo"
 	"github.com/luizbizzio/local-https/internal/ca"
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/deploy"
@@ -168,6 +169,14 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 	if err != nil {
 		a.ui.Error("state: %v", err)
 		return ExitError
+	}
+	// The clock is checked before anything can be written: the issuer
+	// below may already renew the intermediate CA (R14-02).
+	if !dry {
+		if err := renewal.CheckClock(now, st.LastRunAt, buildinfo.BuildTime()); err != nil {
+			a.ui.Error("%v. Nothing was changed.", err)
+			return ExitError
+		}
 	}
 	led, lerr := a.loadLedger(st)
 	if lerr != nil {

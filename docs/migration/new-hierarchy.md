@@ -44,7 +44,7 @@ You confirm by typing `ACTIVATE`. Then:
   for it, and it gets its own certificate. Without approval nothing changes.
   Non-interactive: add `--yes --compatibility-mode`;
 - once everything is deployed, the v1 root's private key is deleted, so it
-  can never sign again. The new root replaces it in
+  can never sign again, together with its copy in the pre-migration snapshot. The new root replaces it in
   `/etc/ssl/servercerts/rootCA.crt`, and the v1 root is kept as
   `rootCA-v1.crt` for reference.
 

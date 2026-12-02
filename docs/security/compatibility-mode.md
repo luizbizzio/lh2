@@ -28,9 +28,12 @@ initializing SSL context").
 - The service gets its certificate from a **separate** intermediate CA,
   signed by the same Root CA, so your devices need no change.
 - That intermediate's name constraints are marked **non-critical**, and they
-  cover **only** that service's own names and addresses: each address as a
-  single address, never a whole network. When those change, the
-  intermediate is reissued (this needs the root key, see below).
+  cover **only** that service's own DNS names and addresses: each address as
+  a single address, never a whole network. An X.509 DNS name constraint
+  always permits the name **and its subdomains** (RFC 5280, section
+  4.2.1.10; there is no exact-name form): a constraint for `pi.hole` also
+  permits `x.pi.hole`. When the names or addresses change, the intermediate
+  is reissued (this needs the root key, see below).
 - Every other certificate keeps the strict intermediate. Its key is separate.
 
 ## The trade-off
@@ -72,8 +75,8 @@ that, as v1 did).
 `local-https --status` shows the security mode, both intermediates, and which
 certificates use compatibility mode. `local-https --doctor` checks that:
 - the strict intermediate is critical;
-- the compatibility intermediate is non-critical and exactly as narrow as its
-  certificates.
+- the compatibility intermediate is non-critical and no wider than its
+  certificates' names (with their subdomains) and single addresses.
 
 It also tells you when Pi-hole FTL no longer needs compatibility mode.
 

@@ -38,7 +38,8 @@ func compatibilityExplanation(service, why string) string {
 	b.WriteString(`Its TLS library cannot parse critical name constraints (Mbed-TLS/mbedtls#8759).
 Compatibility mode gives this service certificates from a SEPARATE intermediate
 CA, under the same Root CA, whose name constraints are marked non-critical and
-cover only this service's own names and addresses. Every client tested
+cover only this service's own DNS names (and their subdomains, as X.509
+DNS constraints always do) and its single addresses. Every client tested
 (Chrome, Edge, Firefox, Safari/WebKit; Windows, macOS, Linux) still enforces
 them. Clients that do not implement name constraints at all would accept any
 name from that intermediate if its key were ever stolen. Your other services

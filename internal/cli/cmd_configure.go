@@ -483,37 +483,50 @@ func (a *App) technitiumClient(cfg *config.Config, tech technitium.Info) (*techn
 // Technitium does not use it yet), points Technitium's web service at it,
 // and then verifies that the new certificate is served.
 func (a *App) configureTechnitiumAPI(ctx context.Context, cfg *config.Config, id string, tech technitium.Info) int {
+	sess, code := a.technitiumLogin(ctx, cfg, tech, false)
+	if sess == nil {
+		return code
+	}
+	defer sess.Logout(ctx)
+	return a.applyTechnitiumTLS(ctx, cfg, id, sess)
+}
+
+// technitiumLogin opens an API session. Without credentials in a
+// non-interactive run it returns (nil, ExitOK) with a warning, unless
+// required, in which case that is an error.
+func (a *App) technitiumLogin(ctx context.Context, cfg *config.Config, tech technitium.Info, required bool) (*technitium.Session, int) {
 	user, pass, totp, err := a.technitiumCredentials()
 	if err != nil {
-		if !a.ui.interactive {
+		if !a.ui.interactive && !required {
 			a.ui.Warn("Technitium detected but not configured: %v. Run local-https --configure later.", err)
-			return ExitOK
+			return nil, ExitOK
 		}
 		a.ui.Error("%v", err)
-		return ExitError
+		return nil, ExitError
 	}
 	defer pass.Destroy()
 	client, err := a.technitiumClient(cfg, tech)
 	if err != nil {
 		a.ui.Error("Technitium: %v", err)
-		return ExitError
+		return nil, ExitError
 	}
-	var sess *technitium.Session
 	for try := 1; ; try++ {
-		sess, err = client.Login(ctx, user, pass, totp)
+		sess, err := client.Login(ctx, user, pass, totp)
 		if err == nil {
-			break
+			return sess, ExitOK
 		}
 		if !a.ui.interactive || try >= 5 {
 			a.ui.Error("Technitium login failed: %v", err)
-			return ExitError
+			return nil, ExitError
 		}
 		a.ui.Fail("Technitium login failed (try %d/5): %v", try, err)
 		pass = a.readSecret("Technitium password (hidden, required): ")
 		totp = a.ui.Ask("TOTP (2FA) code if enabled (optional)", "")
 	}
-	defer sess.Logout(ctx)
+}
 
+// applyTechnitiumTLS writes the PFX of id and points Technitium at it.
+func (a *App) applyTechnitiumTLS(ctx context.Context, cfg *config.Config, id string, sess *technitium.Session) int {
 	// Write the PFX first: Technitium validates the file when settings change.
 	if code := a.renewOpts(cfg, renewArgs{only: []string{id}, skipServices: true}); code != ExitOK {
 		return code
@@ -554,5 +567,16 @@ func (a *App) configureTechnitiumAPI(ctx context.Context, cfg *config.Config, id
 
 // hostScheduler returns the renewal scheduler of this operating system.
 func (a *App) hostScheduler() scheduler.Installer {
-	return scheduler.ForHost(runtime.GOOS, a.Runner, platform.Services{Runner: a.Runner}, a.unitDir(), a.Paths.Binary)
+	if a.HostScheduler != nil {
+		return a.HostScheduler()
+	}
+	inst := scheduler.ForHost(runtime.GOOS, a.Runner, platform.Services{Runner: a.Runner}, a.unitDir(), a.Paths.Binary)
+	if w, ok := inst.(scheduler.Windows); ok {
+		// The task XML is staged in a private directory under the state
+		// directory, never in the user's %TEMP% (R19-04).
+		ds, fs := a.DirSpec, a.PrivateSpec
+		w.TempDir, w.DirSpec, w.FileSpec = filepath.Join(a.Paths.StateDir, "task"), &ds, &fs
+		return w
+	}
+	return inst
 }

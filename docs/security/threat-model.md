@@ -58,10 +58,11 @@ Trust boundaries:
 ### 3.2 Stolen intermediate key (new hierarchy only)
 A new installation has a **strict** intermediate (critical name constraints)
 and, only if the administrator opted in, a separate **compatibility**
-intermediate (non-critical name constraints, scoped to the exact names and
-addresses of the certificates that need it; ADR 0012).
+intermediate (non-critical name constraints, scoped to the DNS names, with
+their subdomains, and the single addresses of the certificates that need it;
+ADR 0012).
 - **Mitigations:**
-  - X.509 Name Constraints limit the strict intermediate to the approved local DNS names and trusted IP prefixes, and the compatibility intermediate to the exact names and single addresses of its certificates;
+  - X.509 Name Constraints limit the strict intermediate to the approved local DNS names and trusted IP prefixes, and the compatibility intermediate to the DNS names and single addresses of its certificates. A DNS name constraint always includes the subdomains of the name (RFC 5280 has no exact-name form): a stolen compatibility key could still sign `anything.pi.hole` for a service named `pi.hole`;
   - the two intermediates have separate keys, so stealing one does not affect certificates issued by the other;
   - 1-year validity;
   - `--recover --intermediate` blocks further issuance with it, creates a new intermediate (needs the root) and reissues every leaf;

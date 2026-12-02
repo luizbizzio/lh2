@@ -9,6 +9,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +66,14 @@ func TestMoveV1ToNewHierarchy(t *testing.T) {
 	code, o, e = h.run("--new-hierarchy", "activate", "--yes")
 	if code != 0 || !strings.Contains(o, "v1 root's private key was deleted") {
 		t.Fatalf("activate: %d\n%s\n%s", code, o, e)
+	}
+	// R1-01: no copy of the v1 root key survives in the migration snapshot
+	// (the other snapshot files are kept).
+	if copies, _ := filepath.Glob(filepath.Join(p.SnapshotDir, "pre-migration-*", "*-"+platform.LegacyRootKey)); len(copies) != 0 {
+		t.Fatalf("the v1 root key is still in the snapshot: %v", copies)
+	}
+	if certs, _ := filepath.Glob(filepath.Join(p.SnapshotDir, "pre-migration-*", "*-"+platform.LegacyRootCert)); len(certs) == 0 {
+		t.Fatal("the rest of the migration snapshot must be kept")
 	}
 	cfg, err := config.Load(p.ConfigFile)
 	if err != nil || cfg.Profile != config.ProfileStandard || cfg.Policy.LeafValidity.Std() != 7*24*time.Hour {

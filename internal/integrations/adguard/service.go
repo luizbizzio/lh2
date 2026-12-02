@@ -52,12 +52,18 @@ func (s Service) restart(ctx context.Context) error {
 	if dnsAddr == "" {
 		dnsAddr = "127.0.0.1:53"
 	}
-	start := time.Now()
-	if err := s.Services.Restart(ctx, s.Unit); err != nil {
+	gap, warn, err := deploy.RestartDNSService(ctx, dnsAddr, 90*time.Second, func() error {
+		return s.Services.Restart(ctx, s.Unit)
+	})
+	if err != nil {
 		return err
 	}
-	if gap, err := deploy.WaitForDNS(ctx, dnsAddr, "localhost", start, 90*time.Second); err == nil && s.Log != nil {
-		s.Log(fmt.Sprintf("DNS unavailable for at most %.1f s during the AdGuard Home restart", gap.Seconds()))
+	if s.Log != nil {
+		if warn != "" {
+			s.Log(warn)
+		} else {
+			s.Log(fmt.Sprintf("DNS unavailable for at most %.1f s during the AdGuard Home restart", gap.Seconds()))
+		}
 	}
 	return nil
 }

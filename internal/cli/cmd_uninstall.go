@@ -22,6 +22,7 @@ import (
 	"github.com/luizbizzio/local-https/internal/integrations/technitium"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/platform"
+	"github.com/luizbizzio/local-https/internal/secret"
 )
 
 // v1 cron log and logrotate files (local-https.sh:107-108).
@@ -91,10 +92,28 @@ func (a *App) cmdUninstall(o *opts) int {
 			return ExitError
 		}
 	}
+	// Uninstall changes the state like any other operation: it holds the
+	// global lock, so it never runs while a renewal does (R28-02, R8-01).
+	return a.withLock(func() int { return a.uninstallLocked(ctx, cfg, purge) })
+}
+
+func (a *App) uninstallLocked(ctx context.Context, cfg *config.Config, purge bool) int {
+	u := a.ui
+	// Services are unhooked before anything is deleted. If one still points
+	// at the files and cannot be switched away, nothing is deleted (R6-02).
+	if purge && runtime.GOOS == "linux" {
+		if err := errors.Join(a.unhookServicesForPurge(ctx)...); err != nil {
+			u.Error("A service could not be switched away from the Local HTTPS certificates: %v", err)
+			u.Error("Nothing was deleted, so no service is left pointing at missing files. Fix the service (see --doctor) and run the uninstall again.")
+			return ExitError
+		}
+	}
 	var errs []error
+	// The schedule is removed on every system (systemd/cron, launchd, Task
+	// Scheduler), so nothing keeps starting a deleted binary (R6-01).
+	errs = append(errs, a.hostScheduler().Remove(ctx))
 	if runtime.GOOS == "linux" {
 		svcs := platform.Services{Runner: a.Runner}
-		errs = append(errs, a.hostScheduler().Remove(ctx))
 		for _, f := range []string{v1CronLog, v1Logrotate} {
 			errs = append(errs, keystore.RemoveFile(f))
 		}
@@ -105,16 +124,14 @@ func (a *App) cmdUninstall(o *opts) int {
 				errs = append(errs, svcs.Restart(ctx, "lighttpd"))
 			}
 		}
-		if purge {
-			errs = append(errs, a.unhookServicesForPurge(ctx)...)
-		}
 	}
 	// Runtime state: everything except the ledger (and its anchor, in the
-	// config directory) unless purging.
+	// config directory) unless purging. The lock file is never deleted: it
+	// is held right now, and a lock protects an open file, not a name.
 	if entries, err := os.ReadDir(a.Paths.StateDir); err == nil {
 		for _, en := range entries {
 			p := filepath.Join(a.Paths.StateDir, en.Name())
-			if !purge && p == a.Paths.LedgerFile {
+			if (!purge && p == a.Paths.LedgerFile) || p == a.Paths.LockFile {
 				continue
 			}
 			errs = append(errs, os.RemoveAll(p))
@@ -124,16 +141,17 @@ func (a *App) cmdUninstall(o *opts) int {
 		for _, p := range a.purgeTargets(cfg) {
 			errs = append(errs, os.RemoveAll(p))
 		}
-		_ = os.Remove(a.Paths.StateDir)
 	}
 	errs = append(errs, keystore.RemoveFile(a.Paths.Binary))
-	if err := errors.Join(errs...); err != nil {
-		u.Warn("Some items could not be removed: %v", err)
-	}
 	u.Println("")
+	if err := errors.Join(errs...); err != nil {
+		u.Error("Uninstall incomplete; these items remain: %v", err)
+		return ExitError
+	}
 	u.OK("Uninstall completed.")
 	if purge {
 		u.Info("Remove the old Root CA from your devices if you no longer use it.")
+		u.Info("%s is kept (an empty lock file); delete it once no local-https process runs.", a.Paths.LockFile)
 	}
 	return ExitOK
 }
@@ -235,10 +253,42 @@ func (a *App) cmdRotatePFXPass(o *opts) int {
 		a.ui.Error("Technitium uses this PFX. For a non-interactive rotation, set LOCAL_HTTPS_TECH_PASS or LOCAL_HTTPS_TECH_PASS_FILE.")
 		return ExitError
 	}
-	// Replace the password file; the next deployment rewrites the PFX.
+	// Technitium must accept the new password through its API: log in
+	// before anything changes, so a failed login leaves the password, the
+	// PFX and Technitium's settings as they were (R7-02).
+	var sess *technitium.Session
+	if feedsTech {
+		tech := technitium.Detect(ctx, platform.Services{Runner: a.Runner}, a.unitDir())
+		s, _ := a.technitiumLogin(ctx, cfg, tech, true)
+		if s == nil {
+			a.ui.Error("The PFX password was not changed.")
+			return ExitError
+		}
+		defer s.Logout(ctx)
+		sess = s
+	}
+	// Replace the password file; the deployment below rewrites the PFX.
 	path := a.Paths.SecretFile(id)
 	if c.Kind == config.KindLegacyV1 {
 		path = a.Paths.Legacy(platform.LegacyPFXPass)
+	}
+	old, err := keystore.ReadFileSafe(path, 4096)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		a.ui.Error("%v", err)
+		return ExitError
+	}
+	defer secret.Wipe(old)
+	// restore puts the previous password back and rewrites the PFX with it.
+	restore := func() int {
+		if len(old) > 0 {
+			if err := keystore.WriteFileAtomic(path, old, a.PrivateSpec); err != nil {
+				a.ui.Error("Could not put the previous PFX password back (%v); the new one is in %s.", err, path)
+				return ExitError
+			}
+			a.renewOpts(cfg, renewArgs{only: []string{id}, skipServices: feedsTech})
+			a.ui.Warn("The previous PFX password and PFX were put back.")
+		}
+		return ExitError
 	}
 	if err := keystore.RemoveFile(path); err != nil {
 		a.ui.Error("%v", err)
@@ -246,17 +296,17 @@ func (a *App) cmdRotatePFXPass(o *opts) int {
 	}
 	if _, err := a.newPasswordReader(cfg)(c); err != nil {
 		a.ui.Error("%v", err)
-		return ExitError
+		return restore()
+	}
+	if feedsTech {
+		if code := a.applyTechnitiumTLS(ctx, cfg, id, sess); code != ExitOK {
+			return restore()
+		}
+	} else if code := a.renewOpts(cfg, renewArgs{only: []string{id}}); code != ExitOK {
+		return restore()
 	}
 	a.ui.OK("PFX password rotated: %s", path)
 	a.ui.Info("To print it: local-https --print-pfx-pass%s", map[bool]string{true: "", false: " --target " + id}[c.Kind == config.KindLegacyV1])
-	if feedsTech {
-		tech := technitium.Detect(ctx, platform.Services{Runner: a.Runner}, a.unitDir())
-		return a.configureTechnitiumAPI(ctx, cfg, id, tech)
-	}
-	if code := a.renewOpts(cfg, renewArgs{only: []string{id}}); code != ExitOK {
-		return code
-	}
 	a.ui.OK("PFX password rotation completed.")
 	return ExitOK
 }

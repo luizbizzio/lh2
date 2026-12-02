@@ -86,6 +86,11 @@ func (s System) LookPath(name string) (string, error) {
 		return "", fmt.Errorf("relative command path %q is not allowed", name)
 	}
 	for _, d := range append(TrustedDirs(), s.ExtraDirs...) {
+		// A relative directory would be resolved against the working
+		// directory, which may belong to another user (R22-01).
+		if !filepath.IsAbs(d) {
+			continue
+		}
 		for _, candidate := range candidates(filepath.Join(d, name)) {
 			if checkExecutable(candidate) == nil {
 				return candidate, nil

@@ -28,6 +28,11 @@ func TestIncludes(t *testing.T) {
 		"server {\n  # include snippets/local-https.conf;\n}\n":                          false,
 		"server {\n  include snippets/local-https.conf.bak;\n}\n":                        false,
 		"server {\n  include snippets/snakeoil.conf;\n}\n# local-https.conf mentioned\n": false,
+		// R31-01: loaded through a wildcard or a directive split over
+		// lines; "nginx -T" still names every file it loaded.
+		"server {\n  include snippets/*.conf;\n}\n# configuration file /etc/nginx/snippets/local-https.conf:\nssl_certificate /x;\n": true,
+		"server { include\n  snippets/local-https.conf; }\n# configuration file /etc/nginx/snippets/local-https.conf:\n":             true,
+		"# configuration file /etc/nginx/snippets/local-https.conf.bak:\n":                                                           false,
 		"": false,
 	} {
 		if got := Includes([]byte(dump)); got != want {

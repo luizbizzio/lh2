@@ -402,6 +402,16 @@ func (e *Engine) runOne(ctx context.Context, c *config.Certificate, h Host) Resu
 	if txn := e.State.Journal[c.ID]; txn != nil && !e.DryRun && (txn.Phase == state.PhaseInstalling || txn.Phase == state.PhaseApplying) {
 		r.Recovered = e.recoverTxn(ctx, c, txn, services, cur)
 		cur = e.State.Certificates[c.ID]
+		if e.State.Journal[c.ID] != nil {
+			// The rollback is still incomplete: nothing else may touch
+			// these files until it succeeds (R3-01).
+			msg := "an interrupted deployment could not be rolled back"
+			if f := e.State.Failures[c.ID]; f != nil {
+				msg = f.LastError
+			}
+			r.Err = errors.New(msg)
+			return r
+		}
 	}
 
 	r.Decision = e.Decide(c, h)
@@ -645,6 +655,9 @@ func (e *Engine) deploy(ctx context.Context, c *config.Certificate, cand, cur *s
 		if rep.Interruption != "" {
 			interruptions = append(interruptions, s.Name()+": "+rep.Interruption)
 		}
+		if rep.Warning != "" {
+			r.Reports = append(r.Reports, s.Name()+": "+rep.Warning)
+		}
 	}
 	if e.crash("after-apply") {
 		r.Err = errSimulatedCrash
@@ -780,8 +793,24 @@ func (e *Engine) rollbackWith(ctx context.Context, c *config.Certificate, cand, 
 			errs = append(errs, fmt.Errorf("%s restore: %w", s.Name(), err))
 		}
 	}
-	verified := len(errs) == 0
-	if cur != nil && verified {
+	if len(errs) > 0 {
+		// The previous state could not be put back completely: keep the
+		// journal entry, the snapshot and the candidate, so the next run
+		// retries the recovery instead of losing what it needs (R3-01).
+		err := fmt.Errorf("deployment failed (%v) and the rollback is INCOMPLETE: %v; the snapshot is kept in %s and the next run retries", cause, errors.Join(errs...), txn.SnapshotDir)
+		if cur != nil {
+			cur.LastDeploy = &state.DeployResult{At: e.Now.UTC(), OK: false, RolledBack: false, Message: err.Error()}
+		}
+		r.RolledBack = false
+		e.recordFailure(c, err)
+		r.Err = err
+		if serr := e.save(); serr != nil {
+			r.Err = errors.Join(err, serr)
+		}
+		return
+	}
+	verified := true
+	if cur != nil {
 		if prevLeaf, _, _, err := e.loadGeneration(c.ID, cur); err == nil {
 			for _, s := range services {
 				if err := s.Verify(ctx, prevLeaf, e.Issuer.Root); err != nil {

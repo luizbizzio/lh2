@@ -25,6 +25,7 @@ import (
 	"github.com/luizbizzio/local-https/internal/execx"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/platform"
+	"github.com/luizbizzio/local-https/internal/scheduler"
 	"github.com/luizbizzio/local-https/internal/updater"
 )
 
@@ -63,6 +64,8 @@ type App struct {
 	UnitDir string
 	// Scheduler replaces the real schedule installation (tests only).
 	Scheduler func(ctx context.Context) (string, error)
+	// HostScheduler replaces this system's schedule installer (tests only).
+	HostScheduler func() scheduler.Installer
 	// Updater replaces the release updater (tests only).
 	Updater func() (*updater.Updater, error)
 	// Executable is set by tests so scheduled-run housekeeping (removing an
@@ -164,6 +167,11 @@ func parseOpts(args []string, sp spec) (*opts, error) {
 	return o, nil
 }
 
+// dryRunCommands implement --dry-run (no change at all).
+var dryRunCommands = map[string]bool{
+	"--install": true, "--renew": true, "--add-cert": true, "--remove-cert": true, "--restore": true, "--dns-record": true,
+}
+
 // command is one CLI command.
 type command struct {
 	names []string // first is canonical (v1 style), others are aliases
@@ -190,7 +198,7 @@ func (a *App) commands() []command {
 			help: "Add a certificate for a service and issue it",
 			spec: spec{positional: 1, flags: []string{"--no-host-identity", "--no-key-rotation", "--compatibility-mode"}, values: []string{"--name", "--ip", "--out", "--owner", "--group", "--mode", "--reload", "--key-type", "--health"}},
 			run:  (*App).cmdAddCert},
-		{names: []string{"--remove-cert", "remove-cert"}, usage: "<id>", help: "Stop managing a certificate (files are kept)", spec: spec{positional: 1}, run: (*App).cmdRemoveCert},
+		{names: []string{"--remove-cert", "remove-cert"}, usage: "<id> [--dry-run]", help: "Stop managing a certificate (files are kept)", spec: spec{positional: 1}, run: (*App).cmdRemoveCert},
 		{names: []string{"--print-ca", "print-ca"}, help: "Print the Root CA certificate (PEM)", spec: spec{lenient: true}, run: (*App).cmdPrintCA},
 		{names: []string{"--export-ca", "export-ca"}, usage: "[--out <file>] [--der]", help: "Export only the public Root CA certificate",
 			spec: spec{flags: []string{"--der"}, values: []string{"--out"}}, run: (*App).cmdExportCA},
@@ -276,6 +284,12 @@ func (a *App) Run(args []string) int {
 		a.ui.Error("%v", err)
 		return ExitUsage
 	}
+	// A safety flag is never ignored: a command without a dry run refuses
+	// --dry-run before it changes anything (R30-01).
+	if o.has("--dry-run") && !dryRunCommands[c.names[0]] {
+		a.ui.Error("%s has no --dry-run; nothing was changed", c.names[0])
+		return ExitUsage
+	}
 	for _, u := range o.unknown {
 		a.ui.Warn("Ignoring unknown option %s", u)
 	}
@@ -332,7 +346,8 @@ func (a *App) cmdHelp(*opts) int {
 		fmt.Fprintf(w, "  %s %s\n", buildinfo.Command, strings.TrimSpace(c.names[0]+" "+c.usage))
 		fmt.Fprintf(w, "      %s\n", c.help)
 	}
-	fmt.Fprintln(w, "\nGlobal options: --json, --no-color (or NO_COLOR=1), --verbose, --yes, --dry-run")
+	fmt.Fprintln(w, "\nGlobal options: --json, --no-color (or NO_COLOR=1), --verbose, --yes")
+	fmt.Fprintln(w, "--dry-run is accepted only by the commands that list it, and changes nothing.")
 	fmt.Fprintln(w, "Subcommand form also works, for example: local-https status")
 	fmt.Fprintf(w, "\nDocumentation and source: %s\n", buildinfo.RepoURL())
 	return ExitOK

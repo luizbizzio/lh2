@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/xml"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -129,5 +130,56 @@ func TestRealLaunchd(t *testing.T) {
 	}
 	if _, err := os.Stat(d.plist()); !os.IsNotExist(err) {
 		t.Fatal("the plist must be removed")
+	}
+}
+
+// taskRunner records where schtasks was asked to read the task XML.
+type taskRunner struct {
+	xmlPath string
+	content []byte
+	created bool
+}
+
+func (r *taskRunner) LookPath(name string) (string, error) { return name, nil }
+
+func (r *taskRunner) Run(_ context.Context, name string, args ...string) (execx.Result, error) {
+	if len(args) > 0 && args[0] == "/Create" {
+		r.xmlPath = args[len(args)-2]
+		r.content, _ = os.ReadFile(r.xmlPath)
+		r.created = true
+		return execx.Result{}, nil
+	}
+	if r.created && len(args) > 0 && args[0] == "/Query" {
+		return execx.Result{Stdout: []byte("Local HTTPS certificate renewal")}, nil
+	}
+	return execx.Result{}, nil
+}
+
+// R19-04: the XML of the SYSTEM task is staged in the protected directory
+// given (the state directory), never in the user's temporary directory,
+// and removed afterwards.
+func TestTaskXMLStagedInProtectedDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The protected DACL excludes an unelevated test user; the real
+		// task test covers Windows on the elevated CI runner.
+		t.Skip("covered by TestRealTaskScheduler on Windows")
+	}
+	dir := filepath.Join(t.TempDir(), "state")
+	r := &taskRunner{}
+	w := Windows{Runner: r, Binary: `C:\Program Files\Local HTTPS\local-https.exe`, TempDir: dir}
+	if _, err := w.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(r.xmlPath) != dir {
+		t.Fatalf("task XML staged in %s, want %s", r.xmlPath, dir)
+	}
+	if !strings.Contains(decodeMaybeUTF16(r.content), "local-https.exe") {
+		t.Fatal("schtasks did not get the task XML")
+	}
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("staging directory must be private: %v %v", fi, err)
+	}
+	if _, err := os.Stat(r.xmlPath); !os.IsNotExist(err) {
+		t.Fatal("the task XML must be removed after registration")
 	}
 }

@@ -243,19 +243,21 @@ func (s Service) restart(ctx context.Context) (deploy.Report, error) {
 	if dnsAddr == "" {
 		dnsAddr = "127.0.0.1:53"
 	}
-	start := time.Now()
-	if err := s.Services.Restart(ctx, s.Unit); err != nil {
-		return deploy.Report{}, err
-	}
-	rep := deploy.Report{Restarted: true}
 	dt := s.DNSTimeout
 	if dt == 0 {
 		dt = 90 * time.Second
 	}
-	if gap, err := deploy.WaitForDNS(ctx, dnsAddr, "localhost", start, dt); err == nil {
+	restarted := false
+	gap, warn, err := deploy.RestartDNSService(ctx, dnsAddr, dt, func() error {
+		restarted = true
+		return s.Services.Restart(ctx, s.Unit)
+	})
+	rep := deploy.Report{Restarted: restarted, Warning: warn}
+	if err != nil {
+		return rep, err
+	}
+	if warn == "" {
 		rep.Interruption = fmt.Sprintf("DNS unavailable for at most %.1f s during the Technitium restart", gap.Seconds())
-	} else {
-		rep.Warning = "DNS did not answer on " + dnsAddr + " after the restart"
 	}
 	return rep, nil
 }

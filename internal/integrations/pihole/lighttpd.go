@@ -219,8 +219,11 @@ func (l Lighttpd) Apply(ctx context.Context, filesChanged bool) (deploy.Report, 
 	if !changed && !filesChanged {
 		return deploy.Report{}, nil
 	}
+	// A failed restart may still have stopped Lighttpd: report it as
+	// attempted, so a rollback restarts it with the previous files (R32-01,
+	// as FTL does).
 	if err := l.Services.Restart(ctx, l.unit()); err != nil {
-		return deploy.Report{}, err
+		return deploy.Report{Restarted: true}, err
 	}
 	return deploy.Report{Restarted: true}, nil
 }

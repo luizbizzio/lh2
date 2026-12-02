@@ -27,7 +27,9 @@ renewal) **adopts** the 1.x installation:
    If something is inconsistent, for example a Root CA key that does not match
    the certificate, it stops and changes nothing.
 2. It makes a pre-migration snapshot (root-only, mode 0700) under
-   `/var/lib/local-https/snapshots/`.
+   `/var/lib/local-https/snapshots/`. It includes a copy of the 1.x Root CA
+   key, which is deleted when you move to the new hierarchy (activation) or
+   purge; until then it is protected like the original key.
 3. It writes `/etc/local-https/config.json` with the **legacy** profile:
    - the same Root CA, signing the service certificate directly, as 1.x did;
    - the same files in `/etc/ssl/servercerts` and the same `certs` group;

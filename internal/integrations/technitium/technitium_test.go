@@ -268,3 +268,33 @@ func (s *switchOnRestart) Run(_ context.Context, name string, args ...string) (e
 	}
 	return execx.Result{}, nil
 }
+
+// R3-03: a redirect is never followed. A 307 would make Go resend the
+// login form, password included, to the redirect target.
+func TestAPIDoesNotFollowRedirects(t *testing.T) {
+	var leaked atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		if r.Form.Get("pass") != "" {
+			leaked.Store(true)
+		}
+		_, _ = w.Write([]byte(`{"status":"ok","token":"t"}`))
+	}))
+	defer target.Close()
+	for _, code := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL+r.URL.Path, code)
+		}))
+		c, err := NewClient(src.URL, nil, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Login(context.Background(), "admin", secret.FromString("dummy-password"), ""); err == nil || !strings.Contains(err.Error(), "redirected") {
+			t.Errorf("HTTP %d: login through a redirect must fail: %v", code, err)
+		}
+		src.Close()
+	}
+	if leaked.Load() {
+		t.Fatal("the password reached the redirect target")
+	}
+}
