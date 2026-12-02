@@ -25,6 +25,7 @@ import (
 	"github.com/luizbizzio/local-https/internal/backup"
 	"github.com/luizbizzio/local-https/internal/buildinfo"
 	"github.com/luizbizzio/local-https/internal/config"
+	"github.com/luizbizzio/local-https/internal/ids"
 	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/ledger"
 	"github.com/luizbizzio/local-https/internal/lock"
@@ -205,10 +206,10 @@ func (a *App) writeBackupFile(path string, kind backup.Kind, slots []string, pas
 	if runtime.GOOS != "windows" {
 		// Under sudo, hand the encrypted file to the administrator who ran
 		// the command so it can be copied off the host without root.
-		if u, err := strconv.Atoi(a.Getenv("SUDO_UID")); err == nil && u > 0 {
+		if u, err := ids.Parse(a.Getenv("SUDO_UID")); err == nil && u > 0 {
 			uid = u
 		}
-		if g, err := strconv.Atoi(a.Getenv("SUDO_GID")); err == nil && g > 0 {
+		if g, err := ids.Parse(a.Getenv("SUDO_GID")); err == nil && g > 0 {
 			gid = g
 		}
 	}

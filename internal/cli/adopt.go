@@ -16,6 +16,7 @@ import (
 
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/deploy"
+	"github.com/luizbizzio/local-https/internal/formats"
 	"github.com/luizbizzio/local-https/internal/integrations/pihole"
 	"github.com/luizbizzio/local-https/internal/integrations/technitium"
 	"github.com/luizbizzio/local-https/internal/keystore"
@@ -24,6 +25,26 @@ import (
 	"github.com/luizbizzio/local-https/internal/platform"
 	"github.com/luizbizzio/local-https/internal/state"
 )
+
+// legacyServerName returns a name v1's server certificate is valid for (its
+// first DNS name, else its first IP address), or "".
+func legacyServerName(path string) string {
+	b, err := keystore.ReadFileSafe(path, 1<<20)
+	if err != nil {
+		return ""
+	}
+	c, err := formats.ParseCertificate(b)
+	if err != nil {
+		return ""
+	}
+	if len(c.DNSNames) > 0 {
+		return c.DNSNames[0]
+	}
+	if len(c.IPAddresses) > 0 {
+		return c.IPAddresses[0].String()
+	}
+	return ""
+}
 
 // usedServices finds the integrations a v1 installation actually deployed
 // to, from evidence rather than mere presence, so adoption never starts
@@ -48,8 +69,13 @@ func (a *App) usedServices(ctx context.Context, root *x509.Certificate) []config
 	if tech.Present {
 		used := tech.Dropin != ""
 		if !used && tech.TLSAddr != "" && root != nil {
-			if leaf, err := deploy.CheckTLSChain(ctx, tech.TLSAddr, root); err == nil && leaf != nil {
-				used = true
+			// Evidence that Technitium serves v1's certificate: a handshake
+			// fully verified against the v1 root, by a name from v1's own
+			// server certificate.
+			if name := legacyServerName(a.Paths.Legacy(platform.LegacyServerCert)); name != "" {
+				if _, err := deploy.CheckTLS(ctx, tech.TLSAddr, name, root); err == nil {
+					used = true
+				}
 			}
 		}
 		if used {

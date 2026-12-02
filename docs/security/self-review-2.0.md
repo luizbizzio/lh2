@@ -47,6 +47,24 @@ Pre-beta hardening (2026-12-02) found and fixed three more:
 | 10 | hardening | `install.sh` reads the signed manifest line by line, while Go and PowerShell parse it as JSON. A validly signed but non-canonical manifest (duplicate keys, another layout) could be read differently | Only the exact canonical bytes are accepted (`ErrNotCanonical`) |
 | 11 | minor | `install.sh` passed `lh-verify` key paths through word splitting (it failed closed with spaces) | One call per key, quoted |
 
+GitHub CodeQL (2026-12-02) reported six high-severity alerts. All six are
+fixed in code, not dismissed or suppressed:
+
+| CodeQL | Rule | What it was | Fix | Regression test |
+|---|---|---|---|---|
+| #1, #2 | go/incorrect-integer-conversion | `keystore` compared owners with `uint32(spec.UID)`. IDs from `strconv.Atoi` (passwd lookups, `SUDO_UID`) were unbounded: on 64-bit, 2^32 would truncate to 0 (root); on 32-bit ARM, IDs above 2^31-1 cannot be represented | New `internal/ids`: 32-bit-bounded parsing, the reserved (uid_t)-1 refused, IDs that do not fit the platform's int refused, comparisons widen instead of narrowing. Every keystore entry point validates IDs before touching a file | `internal/ids` tests; `TestRefusesOutOfRangeOwners`; the whole suite now also runs as 32-bit (GOARCH=386) in CI |
+| #3 | go/disabled-certificate-check | `CheckTLSChain` skipped Go's verification and verified the chain by hand without a name; only v1 adoption used it, to tell whether Technitium serves v1's certificate | Removed. Adoption now uses the standard check (`CheckTLS`: chain and name) with a name taken from v1's own server certificate | `TestCheckAndWait`, `TestCheckTLSRefusesSelfSigned` |
+| #4 | go/disabled-certificate-check | `ServedFingerprint` compared an unverified certificate's fingerprint while Pi-hole FTL restarts itself (a progress signal; the verified health check ran afterwards) | Removed. FTL gets the Root CA and recognises its new certificate only through a verified handshake; without the root it falls back to a service restart | `TestServingVerifiesTheChain` (right fingerprint over an untrusted chain is refused), `TestFTLUsesItsOwnRestart` |
+| #5, #6 | go/path-injection | `tools/sitepreview` (a test server for the website, never shipped) joined the URL path to the site directory; `path.Clean` stopped `..`, but a symbolic link inside the site could point outside it | Files are opened through `os.OpenRoot`, which refuses `..` and symbolic links leaving the directory | `TestStaysInsideTheSite` (traversal, file and directory links to outside, dotfiles, `_headers`) |
+
+While on it, Technitium's HTTPS API client, which CodeQL had not flagged,
+stopped pinning our CA without a name check. It now uses Go's standard
+verification with the installation's domain. The only remaining place that
+can turn verification off is v1's explicit opt-in,
+`LOCAL_HTTPS_TECH_INSECURE_TLS=1`: it applies to loopback only, prints a
+warning, and is kept so that 1.x automation keeps working.
+`TestNoDisabledCertificateChecks` fails if any other occurrence appears.
+
 Earlier phases found and fixed other problems, listed with their dates in
 [PROGRESS.md](../dev/PROGRESS.md). Examples: `--recover --intermediate` now
 reissues every certificate, and v1's first-install Lighttpd block is no

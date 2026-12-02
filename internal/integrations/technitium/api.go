@@ -31,10 +31,13 @@ type Client struct {
 }
 
 // NewClient builds a client for a loopback base URL. Over HTTPS the server
-// must present a chain to root (our CA); TLS verification is never turned
-// off unless insecureLoopback is set, which is honoured only for loopback
-// addresses (LOCAL_HTTPS_TECH_INSECURE_TLS, kept from v1 with a warning).
-func NewClient(base string, root *x509.Certificate, insecureLoopback bool) (*Client, error) {
+// must present a certificate that chains to root (our CA) and is valid for
+// serverName (the installation's domain, which every certificate Local
+// HTTPS issues for Technitium contains), checked by Go's standard TLS
+// verification. Verification is turned off only with insecureLoopback,
+// which is honoured only for loopback addresses (LOCAL_HTTPS_TECH_INSECURE_TLS,
+// kept from v1 with a warning).
+func NewClient(base string, root *x509.Certificate, serverName string, insecureLoopback bool) (*Client, error) {
 	u, err := url.Parse(base)
 	if err != nil {
 		return nil, err
@@ -50,29 +53,12 @@ func NewClient(base string, root *x509.Certificate, insecureLoopback bool) (*Cli
 		switch {
 		case insecureLoopback:
 			cfg.InsecureSkipVerify = true //nolint:gosec // explicit opt-in, loopback only
-		case root != nil:
-			// The certificate is checked against our root; the host name is
-			// not, because the loopback address is not one of its SANs.
+		case root != nil && serverName != "":
+			// We connect to a loopback address that is not among the
+			// certificate's names, so the expected name is set explicitly.
 			pool := x509.NewCertPool()
 			pool.AddCert(root)
-			cfg.InsecureSkipVerify = true //nolint:gosec // replaced by VerifyPeerCertificate below
-			cfg.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {
-				if len(raw) == 0 {
-					return errors.New("no certificate")
-				}
-				leaf, err := x509.ParseCertificate(raw[0])
-				if err != nil {
-					return err
-				}
-				inter := x509.NewCertPool()
-				for _, r := range raw[1:] {
-					if c, err := x509.ParseCertificate(r); err == nil {
-						inter.AddCert(c)
-					}
-				}
-				_, err = leaf.Verify(x509.VerifyOptions{Roots: pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
-				return err
-			}
+			cfg.RootCAs, cfg.ServerName = pool, serverName
 		default:
 			return nil, errors.New("Technitium HTTPS API is not signed by the local CA; use the HTTP API on port 5380 or set LOCAL_HTTPS_TECH_INSECURE_TLS=1")
 		}

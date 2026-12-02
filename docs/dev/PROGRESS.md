@@ -134,6 +134,8 @@ both criticality variants.
 - [x] GitHub Artifact Attestations: opt-in `attest` job in "Release build" and the new "lh-verify helpers build" workflow
 - [x] New installations: 7-day certificates renewed at 3 days (ADR 0003 revised; migrated 1.x keeps 40/7)
 - [x] Install recommends an offline Root CA and offers the guided procedure (default no)
+- [x] CodeQL alerts #1-#6 fixed with regression tests (see self-review-2.0.md); whole suite also runs as 32-bit in CI
+- [x] CI: Windows and macOS installer fixtures repaired (empty pin blocks are valid; platform-independent check); Linux browser job: the 25-minute stall was the silent `playwright install --with-deps` (apt); now split, bounded (apt network and lock timeouts, per-command limits as root) and logged with timings
 - [ ] lh-verify-v1 published (maintainer, with approval)
 
 ## Decisions log (beyond the ADRs)

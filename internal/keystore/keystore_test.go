@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -146,6 +147,41 @@ func TestCreateNewFile(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(dir, "target")); !os.IsNotExist(err) {
 			t.Fatal("symlink target was created")
+		}
+	}
+}
+
+// TestRefusesOutOfRangeOwners guards CodeQL go/incorrect-integer-conversion
+// (alerts #1, #2): an owner ID that cannot be a real uid_t is refused
+// before anything is written, instead of being truncated (2^32 would become
+// root's uid 0) or wrapped on 32-bit platforms.
+func TestRefusesOutOfRangeOwners(t *testing.T) {
+	dir := t.TempDir()
+	bad := []int{-2}
+	if strconv.IntSize == 64 {
+		shift := 32
+		bad = append(bad, int(int64(1)<<shift), int(int64(1)<<shift)-1) // 2^32 and (uid_t)-1
+	}
+	for i, id := range bad {
+		p := filepath.Join(dir, "f"+strconv.Itoa(i))
+		spec := Private()
+		spec.UID = id
+		if err := WriteFileAtomic(p, []byte("x"), spec); err == nil {
+			t.Errorf("uid %d accepted", id)
+		}
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("uid %d: a file was written before the check", id)
+		}
+		spec = Private()
+		spec.GID = id
+		if err := WriteFileAtomic(p, []byte("x"), spec); err == nil {
+			t.Errorf("gid %d accepted", id)
+		}
+		if err := CreateNewFile(p, []byte("x"), -1, id); err == nil {
+			t.Errorf("CreateNewFile gid %d accepted", id)
+		}
+		if err := EnsureDir(filepath.Join(dir, "d"+strconv.Itoa(i)), DirSpec{Mode: 0o700, UID: id, GID: -1}); err == nil {
+			t.Errorf("EnsureDir uid %d accepted", id)
 		}
 	}
 }

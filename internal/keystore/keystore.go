@@ -19,6 +19,7 @@ import (
 	"os"
 
 	"github.com/luizbizzio/local-https/internal/formats"
+	"github.com/luizbizzio/local-https/internal/ids"
 	"github.com/luizbizzio/local-https/internal/pki"
 )
 
@@ -72,6 +73,9 @@ func PrivateDir() DirSpec { return DirSpec{Mode: 0o700, UID: -1, GID: -1} }
 // permissions and ownership, fsynced, and renamed over the target. A
 // symlink or non-regular file at path is refused, never followed.
 func WriteFileAtomic(path string, data []byte, spec FileSpec) error {
+	if err := ids.Check(spec.UID, spec.GID); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
 	return writeFileAtomic(path, data, spec)
 }
 
@@ -107,6 +111,9 @@ func ReadFileSafe(path string, limit int64) ([]byte, error) {
 // spec to dir itself. Existing directories get their mode corrected. The
 // result is checked with CheckSafeDir.
 func EnsureDir(dir string, spec DirSpec) error {
+	if err := ids.Check(spec.UID, spec.GID); err != nil {
+		return fmt.Errorf("%s: %w", dir, err)
+	}
 	return ensureDir(dir, spec)
 }
 
@@ -210,5 +217,8 @@ func (k FileKey) Generate(kt pki.KeyType) (crypto.Signer, error) {
 // existing regular file without rewriting its content. It operates on an
 // open descriptor obtained without following symlinks.
 func ApplySpec(path string, spec FileSpec) error {
+	if err := ids.Check(spec.UID, spec.GID); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
 	return applySpec(path, spec)
 }

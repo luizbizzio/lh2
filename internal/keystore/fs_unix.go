@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/luizbizzio/local-https/internal/ids"
 )
 
 const maxSymlinkDepth = 16
@@ -24,7 +26,7 @@ func openNoFollow(path string) (*os.File, error) {
 }
 
 func trustedUID(uid uint32) bool {
-	return uid == 0 || int(uid) == os.Geteuid()
+	return uid == 0 || ids.Same(os.Geteuid(), uid)
 }
 
 func statOwner(fi os.FileInfo) (uint32, bool) {
@@ -240,7 +242,7 @@ func applySpec(path string, spec FileSpec) error {
 	if spec.UID >= 0 || spec.GID >= 0 {
 		uid, _ := statOwner(fi)
 		st, _ := fi.Sys().(*syscall.Stat_t)
-		if (spec.UID >= 0 && uint32(spec.UID) != uid) || (spec.GID >= 0 && st != nil && uint32(spec.GID) != st.Gid) {
+		if (spec.UID >= 0 && !ids.Same(spec.UID, uid)) || (spec.GID >= 0 && st != nil && !ids.Same(spec.GID, st.Gid)) {
 			if err := f.Chown(spec.UID, spec.GID); err != nil {
 				return fmt.Errorf("set owner of %s: %w", path, err)
 			}
@@ -268,5 +270,11 @@ func FileMeta(path string) (mode uint32, uid, gid int, err error) {
 	if !ok {
 		return uint32(fi.Mode().Perm()), -1, -1, nil
 	}
-	return uint32(fi.Mode().Perm()), int(st.Uid), int(st.Gid), nil
+	if uid, err = ids.FromUint32(st.Uid); err != nil {
+		return 0, -1, -1, fmt.Errorf("%s: %w", path, err)
+	}
+	if gid, err = ids.FromUint32(st.Gid); err != nil {
+		return 0, -1, -1, fmt.Errorf("%s: %w", path, err)
+	}
+	return uint32(fi.Mode().Perm()), uid, gid, nil
 }

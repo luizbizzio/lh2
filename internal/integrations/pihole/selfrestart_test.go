@@ -84,7 +84,7 @@ func TestFTLUsesItsOwnRestart(t *testing.T) {
 	port := ln.Addr().(*net.TCPAddr).Port
 	r := &fakeFTL{cfg: map[string]string{"webserver.tls.cert": "/etc/pihole/tls.pem", "webserver.tls.validity": "47",
 		"webserver.port": "127.0.0.1:" + strconv.Itoa(port) + "s"}}
-	f := FTL{Runner: r, Services: platform.Services{Runner: r}, CertPath: pemFile, ServerName: "pi.hole",
+	f := FTL{Runner: r, Services: platform.Services{Runner: r}, CertPath: pemFile, ServerName: "pi.hole", Root: root,
 		DNSAddr: fakeDNS(t), SelfRestartWait: 3 * time.Second, SelfRestartMin: 300 * time.Millisecond,
 		CheckReadable: func(string, string) error { return nil }}
 	rep, err := f.Apply(context.Background(), true)

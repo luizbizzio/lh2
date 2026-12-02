@@ -74,7 +74,7 @@ func TestAPIConfiguresTLS(t *testing.T) {
 	st := &apiState{settings: map[string]string{}}
 	srv := httptest.NewServer(fakeAPI(t, st))
 	defer srv.Close()
-	c, err := NewClient(srv.URL, nil, false)
+	c, err := NewClient(srv.URL, nil, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAPIConfiguresTLS(t *testing.T) {
 	if st.logouts != 1 {
 		t.Fatal("session must be logged out")
 	}
-	if _, err := NewClient("http://192.168.1.2:5380", nil, false); err == nil {
+	if _, err := NewClient("http://192.168.1.2:5380", nil, "", false); err == nil {
 		t.Fatal("credentials must never be sent to a non-loopback address")
 	}
 }
@@ -126,7 +126,7 @@ func TestHTTPSClientTrustsOnlyLocalRoot(t *testing.T) {
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	srv.StartTLS()
 	defer srv.Close()
-	c, err := NewClient(srv.URL, root, false)
+	c, err := NewClient(srv.URL, root, "pi.hole", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,12 +134,20 @@ func TestHTTPSClientTrustsOnlyLocalRoot(t *testing.T) {
 		t.Fatalf("our root must be accepted: %v", err)
 	}
 	other, _ := newLeaf(t)
-	c2, _ := NewClient(srv.URL, other, false)
+	c2, _ := NewClient(srv.URL, other, "pi.hole", false)
 	if _, err := c2.Login(context.Background(), "admin", secret.FromString("s3cret"), ""); err == nil {
 		t.Fatal("a server certificate from another CA must be rejected")
 	}
-	if _, err := NewClient(srv.URL, nil, false); err == nil {
+	// Our CA, but not issued for the expected name: rejected as well.
+	c3, _ := NewClient(srv.URL, root, "other.home.arpa", false)
+	if _, err := c3.Login(context.Background(), "admin", secret.FromString("s3cret"), ""); err == nil {
+		t.Fatal("a certificate from our CA for another name must be rejected")
+	}
+	if _, err := NewClient(srv.URL, nil, "pi.hole", false); err == nil {
 		t.Fatal("HTTPS without our root and without the explicit opt-in must be refused")
+	}
+	if _, err := NewClient(srv.URL, root, "", false); err == nil {
+		t.Fatal("HTTPS with our root but no expected name must be refused")
 	}
 }
 

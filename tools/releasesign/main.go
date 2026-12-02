@@ -434,8 +434,10 @@ func pins(args []string) error {
 		lines = append(lines, fmt.Sprintf("LH_VERIFY_SHA256_%s=%s", v, hex.EncodeToString(sum[:])))
 	}
 	sort.Strings(lines)
-	if len(lines) == 0 {
-		return fmt.Errorf("%s: no lh-verify-* binaries", *dir)
+	// Writing an empty pin block is valid (a fixture for platforms without
+	// helpers, such as Windows); checking against nothing is not.
+	if len(lines) == 0 && *check != "" {
+		return fmt.Errorf("%s: no lh-verify-* binaries to check", *dir)
 	}
 	target := *write
 	if *check != "" {

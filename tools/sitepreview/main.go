@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"io"
 	"log"
 	"math/big"
 	"mime"
@@ -75,42 +76,84 @@ func (r rule) matches(p string) bool {
 	return p == r.pattern
 }
 
-func serve(dir, addr string) error {
+// maxFile bounds a served file (connect.wasm is about 5.5 MB).
+const maxFile = 64 << 20
+
+// siteHandler serves the files under one directory. Every file is opened
+// through an os.Root for it, so neither ".." nor a symbolic link can reach
+// a file outside it; dotfiles and _headers are never served.
+type siteHandler struct {
+	root  *os.Root
+	rules []rule
+}
+
+func newHandler(dir string) (*siteHandler, error) {
 	rules, err := loadRules(filepath.Join(dir, "_headers"))
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &siteHandler{root: root, rules: rules}, nil
+}
+
+// Close releases the directory handle.
+func (h *siteHandler) Close() error { return h.root.Close() }
+
+func (h *siteHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	root, rules := h.root, h.rules
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	p := path.Clean("/" + req.URL.Path)
+	if strings.Contains(p, "/.") || p == "/_headers" {
+		http.NotFound(w, req)
+		return
+	}
+	name := strings.TrimPrefix(p, "/")
+	if name == "" {
+		name = "."
+	}
+	if fi, err := root.Stat(filepath.FromSlash(name)); err == nil && fi.IsDir() {
+		name = path.Join(name, "index.html")
+	}
+	f, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		http.NotFound(w, req)
+		return
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || fi.Size() > maxFile {
+		http.NotFound(w, req)
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxFile))
+	if err != nil {
+		http.Error(w, "read error", http.StatusInternalServerError)
+		return
+	}
+	if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	for _, r := range rules {
+		if r.matches(p) || r.matches(req.URL.Path) {
+			for _, kv := range r.headers {
+				w.Header().Set(kv[0], kv[1])
+			}
+		}
+	}
+	_, _ = w.Write(b)
+}
+
+func serve(dir, addr string) error {
+	h, err := newHandler(dir)
 	if err != nil {
 		return err
 	}
-	h := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Method != http.MethodGet && req.Method != http.MethodHead {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		p := path.Clean("/" + req.URL.Path)
-		if strings.Contains(p, "/.") || p == "/_headers" {
-			http.NotFound(w, req)
-			return
-		}
-		file := filepath.Join(dir, filepath.FromSlash(p))
-		if fi, err := os.Stat(file); err == nil && fi.IsDir() {
-			file = filepath.Join(file, "index.html")
-		}
-		b, err := os.ReadFile(file)
-		if err != nil {
-			http.NotFound(w, req)
-			return
-		}
-		if ct := mime.TypeByExtension(filepath.Ext(file)); ct != "" {
-			w.Header().Set("Content-Type", ct)
-		}
-		for _, r := range rules {
-			if r.matches(p) || r.matches(req.URL.Path) {
-				for _, kv := range r.headers {
-					w.Header().Set(kv[0], kv[1])
-				}
-			}
-		}
-		_, _ = w.Write(b)
-	})
+	defer h.Close()
 	log.Printf("serving %s on http://%s", dir, addr)
 	return http.ListenAndServe(addr, h)
 }
@@ -172,13 +215,16 @@ func mustDER(pemBytes []byte) []byte {
 	return b
 }
 
+func init() {
+	_ = mime.AddExtensionType(".wasm", "application/wasm")
+	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
+}
+
 func main() {
 	dir := flag.String("dir", "", "built website directory")
 	addr := flag.String("addr", "127.0.0.1:8090", "listen address (loopback)")
 	fix := flag.String("fixture", "", "write /connect test data to this directory and exit")
 	flag.Parse()
-	_ = mime.AddExtensionType(".wasm", "application/wasm")
-	_ = mime.AddExtensionType(".js", "text/javascript; charset=utf-8")
 	if *fix != "" {
 		if err := fixture(*fix); err != nil {
 			log.Fatal(err)

@@ -8,6 +8,7 @@ package cli
 
 import (
 	"context"
+	"crypto/x509"
 	"os"
 	"slices"
 
@@ -73,13 +74,22 @@ func (a *App) serviceBuilder(ctx context.Context, cfg *config.Config) func(c *co
 		}
 		return *agInfo
 	}
+	var rootCert *x509.Certificate
+	rootLoaded := false
+	root := func() *x509.Certificate {
+		if !rootLoaded {
+			rootLoaded = true
+			rootCert, _, _ = a.loadRoot(installation{kind: installV2, cfg: cfg})
+		}
+		return rootCert
+	}
 	logf := func(m string) { a.ui.Info("%s", m) }
 	return func(c *config.Certificate) []deploy.Service {
 		var out []deploy.Service
 		for _, k := range serviceKinds(c) {
 			switch k {
 			case config.KindPiholeFTL:
-				out = append(out, pihole.FTL{Runner: a.Runner, Services: svcs,
+				out = append(out, pihole.FTL{Runner: a.Runner, Services: svcs, Root: root(),
 					CertPath: outputPath(c, config.FormatLegacyPEM, config.FormatBundle), ServerName: cfg.Identity.Domain})
 			case config.KindLighttpd:
 				out = append(out, pihole.Lighttpd{Runner: a.Runner, Services: svcs, ConfigFile: lighttpdConfig,

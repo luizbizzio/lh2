@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/luizbizzio/local-https/internal/ids"
 )
 
 // ErrExists is returned by CreateNewFile when the path already exists.
@@ -23,6 +25,9 @@ var ErrExists = errors.New("file already exists")
 // created with O_EXCL (and O_NOFOLLOW on Unix), mode 0600, owned by
 // uid:gid when they are not -1, and synced before it is closed.
 func CreateNewFile(path string, data []byte, uid, gid int) (err error) {
+	if err := ids.Check(uid, gid); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("%w: %s", ErrExists, path)

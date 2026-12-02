@@ -46,6 +46,10 @@ type FTL struct {
 	CertPath string
 	// ServerName is the name checked during the TLS health check.
 	ServerName string
+	// Root is the trust anchor used to recognise the new certificate while
+	// FTL restarts itself. Every handshake is fully verified (chain and
+	// name); without Root the adapter falls back to a service restart.
+	Root *x509.Certificate
 	// User is the account FTL runs as (default "pihole").
 	User string
 	// Unit is the service name (default "pihole-FTL").
@@ -173,9 +177,22 @@ func (f FTL) changeAndAwait(ctx context.Context, certPath string, change func() 
 	return rep, err
 }
 
+// serving reports whether one of addrs serves the certificate whose
+// SHA-256 is want, over a handshake verified against f.Root and
+// f.ServerName (CheckTLS). A certificate that does not verify never counts.
 func (f FTL) serving(ctx context.Context, addrs []string, want string) bool {
+	if f.Root == nil || want == "" {
+		return false
+	}
 	for _, a := range addrs {
-		if fp, err := deploy.ServedFingerprint(ctx, a, f.ServerName); err == nil && fp == want {
+		c, cancel := context.WithTimeout(ctx, 3*time.Second)
+		leaf, err := deploy.CheckTLS(c, a, f.ServerName, f.Root)
+		cancel()
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(leaf.Raw)
+		if hex.EncodeToString(sum[:]) == want {
 			return true
 		}
 	}

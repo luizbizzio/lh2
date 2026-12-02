@@ -23,7 +23,8 @@ wait_for test -f "$WORK/ready" || { cat "$WORK/server.log"; fail "nctest did not
 cat "$WORK/server.log"
 
 step "Trust the test root (this VM only)"
-sudo apt-get install -y --no-install-recommends libnss3-tools >/dev/null
+bound_apt
+timed_root 300 "libnss3-tools (apt)" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libnss3-tools >/dev/null
 mkdir -p "$HOME/.pki/nssdb"
 certutil -d "sql:$HOME/.pki/nssdb" -N --empty-password 2>/dev/null || true
 certutil -d "sql:$HOME/.pki/nssdb" -A -t "C,," -n local-https-nc-test -i "$WORK/root.pem"
@@ -34,14 +35,20 @@ certutil -d "sql:$FFPROFILE" -A -t "C,," -n local-https-nc-test -i "$WORK/root.p
 sudo cp "$WORK/root.pem" /usr/local/share/ca-certificates/local-https-nc-test.crt
 sudo update-ca-certificates >/dev/null
 
-step "Run browsers"
+step "Install the browsers and their system packages"
 cd "$(dirname "$0")/../browser"
-npm ci --no-audit --no-fund
-npx playwright install --with-deps chromium firefox webkit >/dev/null
+# These used to be one silent "npx playwright install --with-deps" that once
+# took 25 minutes in apt. Now each part is bounded and logged.
+timed 180 "npm ci" npm ci --no-audit --no-fund
+timed 600 "browser downloads (Playwright CDN)" npx playwright install chromium firefox webkit
+timed_root 900 "browser system packages (apt)" env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
+  node_modules/.bin/playwright install-deps chromium firefox webkit
+
+step "Run browsers"
 status=0
-node nc.mjs chromium | tee -a "$WORK/results.jsonl" || status=1
-node nc.mjs firefox --profile "$FFPROFILE" | tee -a "$WORK/results.jsonl" || status=1
-node nc.mjs webkit | tee -a "$WORK/results.jsonl" || status=1
+timed 300 "chromium" node nc.mjs chromium | tee -a "$WORK/results.jsonl" || status=1
+timed 300 "firefox" node nc.mjs firefox --profile "$FFPROFILE" | tee -a "$WORK/results.jsonl" || status=1
+timed 300 "webkit" node nc.mjs webkit | tee -a "$WORK/results.jsonl" || status=1
 cp "$WORK/results.jsonl" "${RESULTS_OUT:-/tmp}/browser-results-linux.jsonl"
 [ "$status" = 0 ] || fail "a browser did not behave as expected (see JSON lines above)"
 echo "PASS: Linux browsers"

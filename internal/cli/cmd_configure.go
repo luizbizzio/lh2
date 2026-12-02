@@ -467,7 +467,7 @@ func (a *App) technitiumClient(cfg *config.Config, tech technitium.Info) (*techn
 		return nil, err
 	}
 	if tech.HTTPURL != "" {
-		return technitium.NewClient(tech.HTTPURL, nil, false)
+		return technitium.NewClient(tech.HTTPURL, nil, "", false)
 	}
 	if tech.TLSAddr == "" {
 		return nil, fmt.Errorf("the Technitium web service is not reachable on 127.0.0.1:5380 or :53443")
@@ -476,7 +476,7 @@ func (a *App) technitiumClient(cfg *config.Config, tech technitium.Info) (*techn
 	if insecure {
 		a.ui.Warn("LOCAL_HTTPS_TECH_INSECURE_TLS=1: the Technitium certificate is not verified for this loopback connection.")
 	}
-	return technitium.NewClient("https://"+tech.TLSAddr, root, insecure)
+	return technitium.NewClient("https://"+tech.TLSAddr, root, cfg.Identity.Domain, insecure)
 }
 
 // configureTechnitiumAPI deploys the PFX (without health checks, since

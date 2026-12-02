@@ -16,7 +16,42 @@ if [ "${LOCAL_HTTPS_DISPOSABLE_VM:-}" != "1" ]; then
 fi
 
 fail() { echo "::error::$*" >&2; exit 1; }
-step() { echo; echo "=== $*"; }
+step() { echo; echo "=== [$(date -u +%H:%M:%S)] $*"; }
+
+# timed SECONDS WHAT COMMAND...: run COMMAND with a hard time limit and log
+# when it starts, when it ends, its exit code and how long it took, so a
+# stalled step shows up in the log instead of silently using the job's time.
+timed() {
+  local limit=$1 what=$2 start rc=0
+  shift 2
+  start=$(date +%s)
+  echo "[$(date -u +%H:%M:%S)] start: $what (limit ${limit}s)" >&2
+  timeout -k 30 "$limit" "$@" || rc=$?
+  echo "[$(date -u +%H:%M:%S)] end: $what: exit $rc after $(($(date +%s) - start))s" >&2
+  [ "$rc" != 124 ] || echo "::error::$what did not finish within ${limit}s" >&2
+  return "$rc"
+}
+
+# timed_root SECONDS WHAT COMMAND...: the same as root. timeout itself runs
+# as root, so on expiry it also stops what the command started (apt-get
+# under a Playwright install, which otherwise kept the dpkg lock).
+timed_root() {
+  local limit=$1 what=$2 start rc=0
+  shift 2
+  start=$(date +%s)
+  echo "[$(date -u +%H:%M:%S)] start: $what (limit ${limit}s, as root)" >&2
+  sudo env "PATH=$PATH" timeout -k 30 "$limit" "$@" || rc=$?
+  echo "[$(date -u +%H:%M:%S)] end: $what: exit $rc after $(($(date +%s) - start))s" >&2
+  [ "$rc" != 124 ] || echo "::error::$what did not finish within ${limit}s" >&2
+  return "$rc"
+}
+
+# bound_apt: apt waits for slow mirrors and for the dpkg lock without
+# limits by default; bound both on this disposable machine.
+bound_apt() {
+  printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "2";' 'DPkg::Lock::Timeout "300";' |
+    sudo tee /etc/apt/apt.conf.d/99-local-https-ci >/dev/null
+}
 
 # served_fp ADDR NAME: SHA-256 fingerprint of the certificate served at ADDR.
 served_fp() {
@@ -120,7 +155,8 @@ expect_mode() {
 fetch_debs() {
   local dir f p m
   dir=$(mktemp -d)
-  sudo apt-get update -qq || true
+  bound_apt
+  timed_root 300 "apt-get update" apt-get update -qq || true
   for p in "$@"; do
     f=$(apt-cache show --no-all-versions "$p" | awk '/^Filename:/{print $2; exit}')
     [ -n "$f" ] || return 1

@@ -10,7 +10,8 @@ import (
 	"fmt"
 	"os/user"
 	"runtime"
-	"strconv"
+
+	"github.com/luizbizzio/local-https/internal/ids"
 )
 
 // LookupIDs resolves a user and group name to numeric IDs (Unix). Empty
@@ -30,8 +31,8 @@ func LookupIDs(owner, group string) (uid, gid int, err error) {
 		if err != nil {
 			return -1, -1, fmt.Errorf("user %q: %w", owner, err)
 		}
-		if uid, err = strconv.Atoi(u.Uid); err != nil {
-			return -1, -1, fmt.Errorf("user %q has non-numeric uid %q", owner, u.Uid)
+		if uid, err = ids.Parse(u.Uid); err != nil {
+			return -1, -1, fmt.Errorf("user %q: %w", owner, err)
 		}
 	}
 	if group != "" {
@@ -39,8 +40,8 @@ func LookupIDs(owner, group string) (uid, gid int, err error) {
 		if err != nil {
 			return -1, -1, fmt.Errorf("group %q: %w", group, err)
 		}
-		if gid, err = strconv.Atoi(g.Gid); err != nil {
-			return -1, -1, fmt.Errorf("group %q has non-numeric gid %q", group, g.Gid)
+		if gid, err = ids.Parse(g.Gid); err != nil {
+			return -1, -1, fmt.Errorf("group %q: %w", group, err)
 		}
 	}
 	return uid, gid, nil

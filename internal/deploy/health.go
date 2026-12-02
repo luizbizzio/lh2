@@ -10,10 +10,8 @@ package deploy
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -79,69 +77,4 @@ func WaitForCertificate(ctx context.Context, addr, serverName string, root, want
 		case <-time.After(interval):
 		}
 	}
-}
-
-// CheckTLSChain connects to addr and verifies only that the served chain
-// leads to root (no name check). It is used to recognise a service that
-// already serves a certificate from the local CA, never to accept a
-// connection for sending data.
-func CheckTLSChain(ctx context.Context, addr string, root *x509.Certificate) (*x509.Certificate, error) {
-	pool := x509.NewCertPool()
-	pool.AddCert(root)
-	var leaf *x509.Certificate
-	d := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: 5 * time.Second},
-		Config: &tls.Config{
-			MinVersion:         tls.VersionTLS12,
-			InsecureSkipVerify: true, //nolint:gosec // replaced by VerifyPeerCertificate
-			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-				if len(raw) == 0 {
-					return errors.New("no certificate")
-				}
-				c, err := x509.ParseCertificate(raw[0])
-				if err != nil {
-					return err
-				}
-				inter := x509.NewCertPool()
-				for _, r := range raw[1:] {
-					if ic, err := x509.ParseCertificate(r); err == nil {
-						inter.AddCert(ic)
-					}
-				}
-				if _, err := c.Verify(x509.VerifyOptions{Roots: pool, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}); err != nil {
-					return err
-				}
-				leaf = c
-				return nil
-			},
-		},
-	}
-	conn, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, err
-	}
-	conn.Close()
-	return leaf, nil
-}
-
-// ServedFingerprint returns the SHA-256 (hex) of the leaf certificate
-// served at addr. It does not verify the chain: it only tells whether a
-// service has switched to a given certificate. Trust is checked separately
-// with CheckTLS or WaitForCertificate.
-func ServedFingerprint(ctx context.Context, addr, serverName string) (string, error) {
-	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second},
-		Config: &tls.Config{ServerName: serverName, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	c, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return "", err
-	}
-	defer c.Close()
-	certs := c.(*tls.Conn).ConnectionState().PeerCertificates
-	if len(certs) == 0 {
-		return "", errors.New("no certificate served")
-	}
-	sum := sha256.Sum256(certs[0].Raw)
-	return hex.EncodeToString(sum[:]), nil
 }

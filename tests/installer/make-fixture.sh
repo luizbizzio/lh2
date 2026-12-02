@@ -74,7 +74,7 @@ build 2.0.2 "$OUT/recovery" && sign 2.0.2 "$OUT/recovery" "$OUT/backup/test.key.
 mkdir -p "$OUT/badmanifest" "$OUT/badsigfile"
 cp "$OUT/newer"/* "$OUT/badmanifest/"
 sed -i.orig 's/^"version": "2.0.1",$/"version": "2.0.9",/' "$OUT/badmanifest/manifest.json" && rm -f "$OUT/badmanifest/manifest.json.orig"
-grep -q '"version": "2.0.9"' "$OUT/badmanifest/manifest.json"
+grep -q '"version": "2.0.9"' "$OUT/badmanifest/manifest.json" || { echo "make-fixture: could not alter badmanifest/manifest.json" >&2; exit 1; }
 cp "$OUT/newer"/* "$OUT/badsigfile/"
 head -c 72 /dev/urandom >"$OUT/badsigfile/manifest.json.sig"
 head -c 64 /dev/urandom >"$OUT/badsigfile/manifest.json.sig.p1363"
@@ -106,7 +106,10 @@ cp "$REPO/install.sh" "$REPO/install.ps1" "$T/"
 cp "$T/install.sh" "$T/install.ps1" "$OUT/"
 # The same installer without lh-verify pins: hosts without OpenSSL must stop.
 sed 's/^\(LH_VERIFY_SHA256_[a-z0-9_]*\)=.*/\1=/' "$T/install.sh" >"$OUT/install.nopins.sh"
-grep -q '^LH_VERIFY_SHA256_linux_amd64=$' "$OUT/install.nopins.sh"
+# (Which platforms have pins depends on PLATFORMS; none may keep a value.)
+if grep -q '^LH_VERIFY_SHA256_[a-z0-9_]*=[0-9a-f]' "$OUT/install.nopins.sh"; then
+  echo "make-fixture: install.nopins.sh still has lh-verify pins" >&2; exit 1
+fi
 # After the recovery release: the primary key is no longer trusted.
 rm -f "$T/internal/release/keys/test.pem"
 cp "$REPO/install.sh" "$REPO/install.ps1" "$T/"

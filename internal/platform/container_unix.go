@@ -11,6 +11,8 @@ package platform
 import (
 	"os"
 	"syscall"
+
+	"github.com/luizbizzio/local-https/internal/ids"
 )
 
 func dirOwner(dir string) (os.FileMode, int, int, bool) {
@@ -22,5 +24,13 @@ func dirOwner(dir string) (os.FileMode, int, int, bool) {
 	if !ok {
 		return 0, -1, -1, false
 	}
-	return fi.Mode(), int(st.Uid), int(st.Gid), true
+	uid, err := ids.FromUint32(st.Uid)
+	if err != nil {
+		return 0, -1, -1, false
+	}
+	gid, err := ids.FromUint32(st.Gid)
+	if err != nil {
+		return 0, -1, -1, false
+	}
+	return fi.Mode(), uid, gid, true
 }

@@ -110,6 +110,12 @@ jobs:
       - name: Unit tests
         shell: bash
         run: go test -count=1 ./...
+      # int is 32 bits on ARMv6/ARMv7 (Raspberry Pi). 386 binaries run
+      # natively on the x86-64 runner and exercise the same integer sizes.
+      - name: 32-bit tests (GOARCH=386)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: GOARCH=386 go test -count=1 ./...
       - name: Race tests
         if: runner.os != 'Windows'
         shell: bash
