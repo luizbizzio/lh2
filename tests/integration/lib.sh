@@ -125,7 +125,18 @@ EOF
   done
   [ "$ok" = 1 ] || fail "Pi-hole installer failed three times"
   pihole-FTL --version
-  wait_for dig +time=1 +tries=1 @127.0.0.1 pi.hole || fail "Pi-hole DNS did not start"
+  if ! wait_for dig +time=1 +tries=1 @127.0.0.1 pi.hole; then
+    # Seen twice in about ten runs: the installer finishes and FTL does not
+    # answer within two minutes, with nothing of ours involved yet. Record
+    # what FTL and port 53 look like, then restart FTL once. The run still
+    # fails if the restart does not help, and the log says which case it was.
+    echo "::warning::Pi-hole DNS did not answer after the installer; diagnostics follow, then one restart of pihole-FTL"
+    pihole_diagnostics
+    sudo ss -lunp | grep -E ':53 ' || echo "(nothing listens on UDP 53)"
+    sudo systemctl restart pihole-FTL
+    wait_for dig +time=1 +tries=1 @127.0.0.1 pi.hole || { pihole_diagnostics; fail "Pi-hole DNS did not start (not even after a restart of pihole-FTL)"; }
+    echo "::warning::Pi-hole DNS started only after a restart of pihole-FTL (see the diagnostics above)"
+  fi
   # Baseline: FTL must serve HTTPS with its own certificate before Local
   # HTTPS touches anything, so a failure later is ours, not the runner's.
   wait_for served_fp 127.0.0.1:443 pi.hole || { pihole_diagnostics; fail "Pi-hole FTL does not serve HTTPS on :443 by itself"; }
