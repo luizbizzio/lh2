@@ -449,7 +449,7 @@ func checkAssets(m *release.Manifest, dir string, all bool) error {
 	if all {
 		extra, _ := filepath.Glob(filepath.Join(dir, "local-https-*"))
 		for _, f := range extra {
-			if !listed[filepath.Base(f)] && !strings.HasSuffix(f, ".sig") && !strings.HasSuffix(f, ".p1363") {
+			if !listed[filepath.Base(f)] && !strings.HasSuffix(f, ".sig") && !strings.HasSuffix(f, ".p1363") && !strings.HasSuffix(f, ".cdx.json") {
 				return fmt.Errorf("%s is in the directory but not in the manifest", filepath.Base(f))
 			}
 		}

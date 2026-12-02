@@ -105,6 +105,13 @@ func TestVerifyChecksTheBinaries(t *testing.T) {
 	if err := os.WriteFile(victim, orig, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// SBOMs (*.cdx.json) next to the binaries are part of a release.
+	if err := os.WriteFile(filepath.Join(dir, allNames()[0]+".cdx.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify([]string{"-pub", pub, "-in", mf, "-dir", dir, "-all"}); err != nil {
+		t.Fatalf("an SBOM must not be refused: %v", err)
+	}
 	// An extra binary that is not in the manifest.
 	if err := os.WriteFile(filepath.Join(dir, "local-https-plan9-amd64"), []byte("x"), 0o755); err != nil {
 		t.Fatal(err)

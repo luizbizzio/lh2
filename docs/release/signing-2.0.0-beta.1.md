@@ -44,6 +44,10 @@ Unplug the stick and put it away.
 
 ## 4. Verify the signature and every binary
 
+Run this from the current `main` (it checks files; the binaries are not
+rebuilt, so the checkout does not matter, and `main` has the SBOM fix of the
+`-all` check that `COMMIT` lacks):
+
 ```
 go run ./tools/releasesign verify -in STAGE/manifest.json -dir STAGE -all
 ```
