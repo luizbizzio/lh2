@@ -33,12 +33,15 @@ have_go=$(go env GOVERSION | sed 's/^go//')
 [ "$want_go" = "$have_go" ] || { echo "Go $want_go is required for a reproducible build (have $have_go)" >&2; exit 2; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "the working tree has uncommitted changes" >&2; exit 2; }
 [ -z "$(git ls-files --others --exclude-standard -- '*.go' 'go.mod' 'go.sum')" ] || { echo "untracked Go files would change the build" >&2; exit 2; }
+# Files that git ignores are still compiled by Go (R67-01): none may be there.
+[ -z "$(git ls-files --others --ignored --exclude-standard -- cmd internal tools ':(glob)*.go' go.mod go.sum go.work | grep -E '(\.go|go\.mod|go\.sum|go\.work)$' || true)" ] || { echo "ignored Go files would change the build" >&2; exit 2; }
+[ ! -e go.work ] || { echo "go.work would change the build" >&2; exit 2; }
 
 COMMIT=$(git rev-parse HEAD)
 DATE=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-export CGO_ENABLED=0 GOFLAGS=-buildvcs=false
+export CGO_ENABLED=0 GOFLAGS=-buildvcs=false GOWORK=off
 LDFLAGS="-s -w -X github.com/luizbizzio/local-https/internal/buildinfo.Version=$VERSION -X github.com/luizbizzio/local-https/internal/buildinfo.Commit=$COMMIT -X github.com/luizbizzio/local-https/internal/buildinfo.BuildDate=$DATE"
 
 for p in linux/amd64 linux/arm64 linux/armv7 linux/armv6 darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64 windows/amd64 windows/arm64; do
@@ -54,7 +57,7 @@ if go version -m "$OUT"/local-https-* | grep -E -- '-tags=.*releasetest'; then
 fi
 
 cp install.sh install.ps1 "$OUT/"
-go run ./tools/releasesign manifest -version "$VERSION" -dir "$OUT" -date "$DATE" >/dev/null
+go run ./tools/releasesign manifest -all -version "$VERSION" -dir "$OUT" -date "$DATE" >/dev/null
 go version -m "$OUT"/local-https-* > "$OUT/buildinfo.txt"
 # Same format on every host (sha256sum on Windows marks binary mode with *).
 (cd "$OUT" && sha256sum local-https-* install.sh install.ps1 manifest.json | sed 's/ [*]/  /' > SHA256SUMS)

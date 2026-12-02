@@ -189,7 +189,7 @@ func (a *App) cmdRecover(o *opts) int {
 		}
 		led, err := a.loadLedger(st)
 		if err != nil {
-			a.ui.Error("%v. Recovery cannot record anything until the ledger is repaired; see local-https --doctor.", err)
+			a.ui.Error("%v. Recovery cannot record anything until the ledger is repaired; repair it with local-https --repair-ledger FILE (see docs/security/ledger-repair.md).", err)
 			return ExitError
 		}
 		// Get the root signer first, so nothing is recorded when the new

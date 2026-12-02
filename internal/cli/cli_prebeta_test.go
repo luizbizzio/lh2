@@ -24,8 +24,10 @@ import (
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/deploy"
 	"github.com/luizbizzio/local-https/internal/formats"
+	"github.com/luizbizzio/local-https/internal/keystore"
 	"github.com/luizbizzio/local-https/internal/ledger"
 	"github.com/luizbizzio/local-https/internal/lock"
+	"github.com/luizbizzio/local-https/internal/pki"
 	"github.com/luizbizzio/local-https/internal/platform"
 	"github.com/luizbizzio/local-https/internal/scheduler"
 	"github.com/luizbizzio/local-https/internal/secret"
@@ -668,5 +670,202 @@ func TestDryRunCreatesNothing(t *testing.T) {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Errorf("--install --dry-run created %s", p)
 		}
+	}
+}
+
+// R17-02 (migrated v1): a root recovery interrupted after the old key was
+// deleted, or after the new key was written but before its certificate, is
+// finished by running the same command again. The old root stays recorded
+// once, the new key matches the new certificate, and renewal works again.
+func TestInterruptedLegacyRootRecoveryResumes(t *testing.T) {
+	for _, point := range []string{"key-deleted", "new-key-written"} {
+		t.Run(point, func(t *testing.T) {
+			h, p := adoptedV1(t)
+			h.withFakeScheduler()
+			oldCert := mustReadT(t, p.Legacy(platform.LegacyRootCert))
+			oldRoot, err := formats.ParseCertificate(oldCert)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := h.app(new(bytes.Buffer), new(bytes.Buffer))
+			a.setupUI(nil)
+			// What the interrupted run had done: recorded the root...
+			st, _ := state.Load(h.paths.StateFile)
+			led, err := a.loadLedger(st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, _ := a.store().RootMaterial(config.ProfileLegacyV1)
+			if err := led.Append(ledger.Record{Kind: ledger.KindRoot, SPKISHA256: m.SPKISHA256, CertSHA256: m.CertSHA256, Reason: "test"}, h.now); err != nil {
+				t.Fatal(err)
+			}
+			hd, err := a.ledgerStore().Save(led)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.LedgerHead = &state.LedgerHead{Count: hd.Count, Hash: hd.Hash}
+			if err := st.Save(h.paths.StateFile, a.PublicSpec); err != nil {
+				t.Fatal(err)
+			}
+			// ...deleted the old key, and maybe written the new one.
+			if err := os.Remove(p.Legacy(platform.LegacyRootKey)); err != nil {
+				t.Fatal(err)
+			}
+			if point == "new-key-written" {
+				k, _ := pki.GenerateKey(pki.KeyECDSAP256)
+				if err := (keystore.FileKey{Path: p.Legacy(platform.LegacyRootKey), Spec: a.PrivateSpec}).Store(k); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// In between, nothing can be issued from the compromised root.
+			if code, _, _ := h.run("--renew", "--force-renew"); code == ExitOK {
+				t.Fatal("a renewal must be refused while the root is recorded as compromised")
+			}
+			h.now = h.now.Add(time.Minute)
+			if code, o, e := h.run("--recover", "--root", "--yes"); code != ExitOK {
+				t.Fatalf("resumed recovery: %d %s %s", code, o, e)
+			}
+			newCert := mustReadT(t, p.Legacy(platform.LegacyRootCert))
+			newRoot, err := formats.ParseCertificate(newCert)
+			if err != nil || newRoot.Equal(oldRoot) {
+				t.Fatalf("a new root certificate is expected: %v", err)
+			}
+			key, err := (keystore.FileKey{Path: p.Legacy(platform.LegacyRootKey)}).Signer()
+			if err != nil || !pki.PublicKeysEqual(newRoot.PublicKey, key.Public()) {
+				t.Fatalf("the root key must match the new certificate: %v", err)
+			}
+			final, err := ledger.Load(h.paths.LedgerFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := 0
+			for _, e := range final.Entries {
+				if e.Kind == ledger.KindRoot && strings.EqualFold(e.CertSHA256, m.CertSHA256) {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Fatalf("the old root must be recorded exactly once, got %d", n)
+			}
+			if code, o, e := h.run("--renew", "--force-renew"); code != ExitOK {
+				t.Fatalf("renewal after the recovery: %s %s", o, e)
+			}
+		})
+	}
+}
+
+// ledgerWith writes a ledger with the given SPKI hashes as records.
+func ledgerWith(t *testing.T, path string, a *App, now time.Time, spkis ...string) {
+	t.Helper()
+	l := ledger.New()
+	for _, s := range spkis {
+		if err := l.Append(ledger.Record{Kind: ledger.KindLeafKey, SPKISHA256: strings.Repeat(s, 64), Reason: "test " + s}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.Save(path, a.PrivateSpec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// R18-03, R9-02: --repair-ledger never loses a record this host recorded:
+// a divergent copy and an older copy are refused, a copy that extends the
+// recorded ledger is accepted and keeps every record, a ledger file that
+// disappeared is repairable, and a damaged anchor stops the repair.
+func TestRepairLedgerKeepsEveryRecord(t *testing.T) {
+	h := newHarness(t).withFakeScheduler()
+	if code, _, _ := h.run("--install", "--domain", "home.lan"); code != ExitOK {
+		t.Fatal("install")
+	}
+	a := h.app(new(bytes.Buffer), new(bytes.Buffer))
+	store := a.ledgerStore()
+	base := ledger.New()
+	for _, s := range []string{"a", "b"} {
+		if err := base.Append(ledger.Record{Kind: ledger.KindLeafKey, SPKISHA256: strings.Repeat(s, 64), Reason: "test " + s}, h.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.Save(base); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := state.Load(h.paths.StateFile)
+	hd := base.Head()
+	st.LedgerHead = &state.LedgerHead{Count: hd.Count, Hash: hd.Hash}
+	if err := st.Save(h.paths.StateFile, a.PublicSpec); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	divergent := filepath.Join(dir, "divergent.json") // same length, different second record
+	ledgerWith(t, divergent, a, h.now, "a", "c")
+	older := filepath.Join(dir, "older.json")
+	ledgerWith(t, older, a, h.now, "a")
+	newer := filepath.Join(dir, "newer.json") // the recorded ledger plus one more
+	ext := ledger.New()
+	for _, s := range []string{"a", "b", "d"} {
+		if err := ext.Append(ledger.Record{Kind: ledger.KindLeafKey, SPKISHA256: strings.Repeat(s, 64), Reason: "test " + s}, h.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ext.Save(newer, a.PrivateSpec); err != nil {
+		t.Fatal(err)
+	}
+	good := filepath.Join(dir, "good.json")
+	if err := base.Save(good, a.PrivateSpec); err != nil {
+		t.Fatal(err)
+	}
+
+	damage := func() { _ = os.WriteFile(h.paths.LedgerFile, []byte("{garbage"), 0o600) }
+	damage()
+	for name, f := range map[string]string{"divergent": divergent, "older": older} {
+		if code, _, errOut := h.run("--repair-ledger", f); code == ExitOK || !strings.Contains(errOut, "Nothing was changed") {
+			t.Fatalf("%s copy must be refused: %d %s", name, code, errOut)
+		}
+		if b := mustReadT(t, h.paths.LedgerFile); string(b) != "{garbage" {
+			t.Fatalf("a refused repair changed the ledger file (%s)", name)
+		}
+	}
+	// A copy that extends what was recorded keeps all its records.
+	if code, o, e := h.run("--repair-ledger", newer); code != ExitOK {
+		t.Fatalf("a newer copy must be accepted: %s %s", o, e)
+	}
+	repaired, err := ledger.Load(h.paths.LedgerFile)
+	if err != nil || len(repaired.Entries) != 3 {
+		t.Fatalf("repaired ledger: %v %v", repaired, err)
+	}
+	for _, s := range []string{"a", "b", "d"} {
+		if err := repaired.Check(strings.Repeat(s, 64), ""); !errors.Is(err, ledger.ErrCompromised) {
+			t.Fatalf("record %s was lost by the repair", s)
+		}
+	}
+	// A ledger file that disappeared is repairable too.
+	if err := os.Remove(h.paths.LedgerFile); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := h.run("--renew"); code == ExitOK {
+		t.Fatal("a missing ledger with a recorded head must stop the renewal")
+	}
+	// The head is 3 now: the older two-record copy is refused, the current
+	// one is accepted.
+	if code, _, _ := h.run("--repair-ledger", good); code == ExitOK {
+		t.Fatal("a copy older than the repaired ledger must be refused")
+	}
+	if code, o, e := h.run("--repair-ledger", newer); code != ExitOK {
+		t.Fatalf("repair of a missing ledger: %s %s", o, e)
+	}
+	// With a damaged anchor nothing can be proven: refused (the escape is
+	// documented in docs/security/ledger-repair.md).
+	damage()
+	if err := os.WriteFile(h.paths.LedgerAnchor, []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := h.run("--repair-ledger", good); code == ExitOK || !strings.Contains(errOut, "anchor") {
+		t.Fatalf("a damaged anchor must stop the repair: %d %s", code, errOut)
+	}
+	// The documented way out works: purge, then install again.
+	if code, o, e := h.run("--uninstall", "--yes", "--purge-certs"); code != ExitOK {
+		t.Fatalf("uninstall --purge-certs with a damaged ledger: %s %s", o, e)
+	}
+	if code, o, e := h.run("--install", "--domain", "home.lan"); code != ExitOK {
+		t.Fatalf("a fresh installation after the purge: %s %s", o, e)
 	}
 }

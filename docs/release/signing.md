@@ -83,9 +83,11 @@ key: see [lh-verify.md](lh-verify.md).
 4. Sign offline (the private key never touches the network):
    ```
    go run ./tools/releasesign sign -key /media/usb-a/local-https-keys/primary.key.age -in /tmp/rel/manifest.json
-   go run ./tools/releasesign verify -in /tmp/rel/manifest.json
+   go run ./tools/releasesign verify -in /tmp/rel/manifest.json -dir /tmp/rel -all
    ```
-   This writes `manifest.json.sig` (for OpenSSL, LibreSSL, lh-verify and Go)
+   `-dir -all` rehashes the ten binaries on disk against the signed manifest
+   and refuses a missing, changed or extra `local-https-*` file. Without
+   `-dir` only the signature is checked, and the command says so. This writes `manifest.json.sig` (for OpenSSL, LibreSSL, lh-verify and Go)
    and `manifest.json.sig.p1363` (for Windows .NET).
 5. With approval, publish the GitHub release `v2.0.0` with:
    - the ten binaries;

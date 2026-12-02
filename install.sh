@@ -125,7 +125,7 @@ fetch() {
     [ "${INSECURE_LOCAL:-0}" = 1 ] && proto='=https,http'
     curl -fsSL --proto "$proto" --retry 2 --max-time 600 --max-filesize 268435456 -o "$2" "$1" || die "download failed: $1${FETCH_HINT:-}"
   else
-    wget -q -O "$2" "$1" || die "download failed: $1${FETCH_HINT:-}"
+    wget -q -T 600 -O "$2" "$1" || die "download failed: $1${FETCH_HINT:-}"
   fi
 }
 

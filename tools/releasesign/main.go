@@ -250,12 +250,17 @@ func testkey(args []string) error {
 	return writeNew(filepath.Join(*out, "test.pub.pem"), pubPEM(&k.PublicKey), 0o644)
 }
 
+// releasePlatforms are the ten binaries of a full release.
+var releasePlatforms = [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"linux", "armv7"}, {"linux", "armv6"}, {"darwin", "amd64"}, {"darwin", "arm64"},
+	{"freebsd", "amd64"}, {"freebsd", "arm64"}, {"windows", "amd64"}, {"windows", "arm64"}}
+
 func manifest(args []string) error {
 	fs := flag.NewFlagSet("manifest", flag.ExitOnError)
 	version := fs.String("version", "", "release version, e.g. 2.0.0")
 	dir := fs.String("dir", "", "directory with the release binaries")
 	date := fs.String("date", "", "release date (RFC 3339; default now)")
 	out := fs.String("out", "", "output file (default <dir>/manifest.json)")
+	all := fs.Bool("all", false, "fail if any of the ten release binaries is missing (use for a real release)")
 	_ = fs.Parse(args)
 	if *version == "" || *dir == "" {
 		return errors.New("-version and -dir are required")
@@ -268,12 +273,13 @@ func manifest(args []string) error {
 		}
 		m.Date = t
 	}
-	plats := [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"linux", "armv7"}, {"linux", "armv6"}, {"darwin", "amd64"}, {"darwin", "arm64"},
-		{"freebsd", "amd64"}, {"freebsd", "arm64"}, {"windows", "amd64"}, {"windows", "arm64"}}
-	for _, p := range plats {
+	for _, p := range releasePlatforms {
 		name := release.AssetName(p[0], p[1])
 		b, err := os.ReadFile(filepath.Join(*dir, name))
 		if errors.Is(err, os.ErrNotExist) {
+			if *all {
+				return fmt.Errorf("%s is missing: a full release has all %d binaries", name, len(releasePlatforms))
+			}
 			continue
 		}
 		if err != nil {
@@ -373,6 +379,8 @@ func verify(args []string) error {
 	var pubs multi
 	fs.Var(&pubs, "pub", "trusted public key (repeatable; default: internal/release/keys)")
 	in := fs.String("in", "", "manifest.json")
+	dir := fs.String("dir", "", "also rehash the binaries in this directory against the manifest")
+	all := fs.Bool("all", false, "with -dir: require all ten release binaries, and no other local-https-* file")
 	_ = fs.Parse(args)
 	keys, err := loadPubs(pubs)
 	if err != nil {
@@ -387,8 +395,14 @@ func verify(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := release.Parse(data); err != nil {
+	m, err := release.Parse(data)
+	if err != nil {
 		return err
+	}
+	if *dir != "" {
+		if err := checkAssets(m, *dir, *all); err != nil {
+			return err
+		}
 	}
 	sig, err := os.ReadFile(*in + ".sig")
 	if err != nil {
@@ -405,7 +419,41 @@ func verify(args []string) error {
 	if want, _ := release.P1363(sig); !bytes.Equal(p, want) {
 		return errors.New(".sig.p1363 does not match .sig")
 	}
-	fmt.Println("OK", id)
+	if *dir != "" {
+		fmt.Printf("OK %s (signature; %d binaries in %s match the manifest)\n", id, len(m.Assets), *dir)
+	} else {
+		fmt.Println("OK", id, "(signature only: the binaries were not checked; use -dir)")
+	}
+	return nil
+}
+
+// checkAssets rehashes every asset of the manifest in dir. With all, the
+// manifest must list the ten release binaries and dir must hold no other
+// local-https-* file (R29-01).
+func checkAssets(m *release.Manifest, dir string, all bool) error {
+	if all && len(m.Assets) != len(releasePlatforms) {
+		return fmt.Errorf("the manifest lists %d binaries; a full release has %d", len(m.Assets), len(releasePlatforms))
+	}
+	listed := map[string]bool{}
+	for _, a := range m.Assets {
+		listed[a.Name] = true
+		b, err := os.ReadFile(filepath.Join(dir, a.Name))
+		if err != nil {
+			return fmt.Errorf("%s: %w", a.Name, err)
+		}
+		sum := sha256.Sum256(b)
+		if int64(len(b)) != a.Size || hex.EncodeToString(sum[:]) != a.SHA256 {
+			return fmt.Errorf("%s does not match the manifest (size or SHA-256)", a.Name)
+		}
+	}
+	if all {
+		extra, _ := filepath.Glob(filepath.Join(dir, "local-https-*"))
+		for _, f := range extra {
+			if !listed[filepath.Base(f)] && !strings.HasSuffix(f, ".sig") && !strings.HasSuffix(f, ".p1363") {
+				return fmt.Errorf("%s is in the directory but not in the manifest", filepath.Base(f))
+			}
+		}
+	}
 	return nil
 }
 

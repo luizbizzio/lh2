@@ -20,7 +20,11 @@ mkdir -p "$OUT"
 # new lh-verify-vN release and update the pins only for a reason, such as
 # a Go security fix in crypto/ecdsa, crypto/x509 or encoding/pem.
 LH_VERIFY_GO=go1.27.4
-export GOTOOLCHAIN=$LH_VERIFY_GO CGO_ENABLED=0 GOFLAGS=-buildvcs=false
+export GOTOOLCHAIN=$LH_VERIFY_GO CGO_ENABLED=0 GOFLAGS=-buildvcs=false GOWORK=off
+# Files that git ignores are still compiled by Go (R67-01): none may be in
+# the helper's sources.
+[ -z "$(git ls-files --others --ignored --exclude-standard -- cmd/lh-verify go.mod go.sum | grep -E '(\.go|go\.mod|go\.sum)$' || true)" ] || { echo "ignored Go files would change the helper build" >&2; exit 2; }
+[ ! -e go.work ] || { echo "go.work would change the helper build" >&2; exit 2; }
 [ "$(go env GOVERSION)" = "$LH_VERIFY_GO" ] || { echo "lh-verify must be built with $LH_VERIFY_GO" >&2; exit 2; }
 for p in linux/amd64 linux/arm64 linux/armv7 linux/armv6 darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64; do
   os=${p%/*}; arch=${p#*/}; goarch=$arch; goarm=""

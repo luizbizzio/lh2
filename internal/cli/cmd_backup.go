@@ -483,7 +483,7 @@ func (a *App) restoreLocked(o *opts) (*config.Config, int) {
 	hostLedger, err := a.loadLedger(st)
 	if err != nil {
 		a.ui.Error("%v.", err)
-		a.ui.Error("The compromise ledger on this host cannot be trusted, so it is unknown which keys must never come back. Restore is refused. See local-https --doctor.")
+		a.ui.Error("The compromise ledger on this host cannot be trusted, so it is unknown which keys must never come back. Restore is refused. Repair the ledger first: local-https --repair-ledger FILE (see docs/security/ledger-repair.md).")
 		return nil, ExitError
 	}
 	if f := o.value("--ledger"); f != "" {
