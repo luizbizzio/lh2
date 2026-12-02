@@ -6,73 +6,75 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
-  <title>Documentation: Local HTTPS</title>
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0d0b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230c0d0b%27/%3E%3Cpath d=%27M7 6V26H25%27 fill=%27none%27 stroke=%27%236e6d62%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3Ccircle cx=%277%27 cy=%276%27 r=%274%27 fill=%27%23e9b54a%27/%3E%3Ccircle cx=%277%27 cy=%2716%27 r=%273%27 fill=%27%230c0d0b%27 stroke=%27%23e9b54a%27 stroke-width=%272%27/%3E%3Ccircle cx=%2725%27 cy=%2726%27 r=%272.6%27 fill=%27%23ebe8dd%27/%3E%3C/svg%3E">
+  <title>Docs: Local HTTPS</title>
+  <meta name="description" content="First steps and the everyday commands of Local HTTPS, with links to the full guides.">
   <link rel="stylesheet" href="/assets/style.css">
-  <script src="/assets/theme.js"></script>
 </head>
 <body>
-<header>
-  <a class="brand" href="/">Local HTTPS</a>
-  <nav>
-    <a href="/install/">Install</a>
-    <a href="/docs/">Docs</a>
-    <a href="/security/">Security</a>
-    <a href="/compatibility/">Compatibility</a>
-    <a href="/connect/">Connect a device</a>
-    <button id="theme" class="button" type="button">Light / dark</button>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7 6V26H25" fill="none" stroke="#6e6d62" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="7" cy="6" r="4" fill="#e9b54a"/>
+<circle cx="7" cy="16" r="3" fill="#0c0d0b" stroke="#e9b54a" stroke-width="2"/>
+<circle cx="7" cy="26" r="1.8" fill="#6e6d62"/>
+<circle cx="25" cy="26" r="2.6" fill="#ebe8dd"/></svg>Local HTTPS <span class="tag">beta</span></a>
+  <nav aria-label="Main"><a href="/install/">Install</a><a href="/programs/">Programs</a><a href="/docs/" aria-current="page">Docs</a><a href="/security/">Security</a><a href="/compatibility/">Compatibility</a><a href="/connect/">Connect</a></nav>
+</div></header>
+<main class="page"><div class="wrap">
+<p class="eyebrow">Documentation</p>
+<h1>The essentials</h1>
+<p class="lead">The full guides live in the repository’s <a href="https://github.com/luizbizzio/lh2/tree/main/docs">docs folder</a>, and
+<code>local-https --help</code> lists every command.</p>
+
+<h2>First steps</h2>
+<ol>
+  <li><a href="/install/">Install</a> Local HTTPS on the machine that runs your services.</li>
+  <li>It creates your private CA and finds the programs it can set up. It asks before it changes any of them.</li>
+  <li>Put the Root CA on each device: run <code>local-https --connect</code> and follow it, or copy <code>rootCA.crt</code> over yourself.
+    Compare the fingerprint.</li>
+  <li>Give the name a DNS record (in Technitium, Pi-hole or your router) so devices can find it.</li>
+  <li>Optional: <code>sudo local-https --backup-root</code> makes an encrypted copy of the root key. Keep it off the server.</li>
+</ol>
+
+<h2>Everyday commands</h2>
+<div class="table-wrap"><table>
+  <tbody>
+    <tr><td><code>local-https --status</code></td><td class="wide">Version, CA, certificates, security mode, last run</td></tr>
+    <tr><td><code>local-https --list</code></td><td class="wide">Certificates with service, mode, expiry and last deployment</td></tr>
+    <tr><td><code>sudo local-https --doctor</code></td><td class="wide">Checks keys, chains, permissions, services, schedule and DNS, and suggests fixes. <code>--report</code> masks names so you can share it</td></tr>
+    <tr><td><code>sudo local-https --renew</code></td><td class="wide">Renews what is due. It also runs by itself on a schedule; <code>--force-renew</code> renews now</td></tr>
+    <tr><td><code>sudo local-https --configure</code></td><td class="wide">Looks for programs again and sets up the new ones</td></tr>
+    <tr><td><code>sudo local-https --add-cert ID ...</code></td><td class="wide">A certificate for any other program (see <a href="/programs/#manual">manual certificates</a>)</td></tr>
+    <tr><td><code>local-https --export-ca</code></td><td class="wide">The public Root CA certificate, <code>--fingerprint</code> for its SHA-256</td></tr>
+    <tr><td><code>sudo local-https --backup</code>, <code>--restore FILE</code></td><td class="wide">Encrypted backup of the configuration, CA and keys</td></tr>
+    <tr><td><code>sudo local-https --recover</code></td><td class="wide">Replaces keys or CAs that may have leaked and records them so they never return</td></tr>
+    <tr><td><code>sudo local-https --update</code></td><td class="wide">Installs a newer signed release. Never automatic</td></tr>
+  </tbody>
+</table></div>
+<p>Add <code>--json</code> for machine-readable output, <code>--dry-run</code> (on the commands that list it) to see a change without making it,
+and <code>--yes</code> for scripts.</p>
+
+<h2>Guides in the repository</h2>
+<ul>
+  <li>AdGuard Home, Nginx and DNS records: <code>docs/integrations/</code></li>
+  <li>The root key and the offline root: <code>docs/security/root-key.md</code></li>
+  <li>Strict and compatibility modes: <code>docs/security/compatibility-mode.md</code></li>
+  <li>A damaged compromise ledger: <code>docs/security/ledger-repair.md</code></li>
+  <li>Upgrading from 1.x, and the new hierarchy: <code>docs/migration/</code></li>
+  <li>Testing your phones: <code>docs/compatibility/device-checklist.md</code></li>
+  <li>Release signing and verification: <code>docs/release/</code></li>
+</ul>
+</div></main>
+<footer class="site-footer"><div class="wrap">
+  <p>Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.</p>
+  <nav aria-label="Project">
+    <a href="https://github.com/luizbizzio/lh2">Source</a>
+    <a href="https://github.com/luizbizzio/lh2/blob/main/SECURITY.md">Report a vulnerability</a>
+    <a href="/brand/">Brand</a>
   </nav>
-</header>
-<main>
-  <h1>Documentation</h1>
-  <p class="lead">The essentials. The full guides live in the repository's
-  <a href="https://github.com/luizbizzio/local-https/tree/main/docs">docs folder</a>, and
-  <code>local-https --help</code> lists every command.</p>
-
-  <h2>First steps</h2>
-  <ol>
-    <li><a href="/install/">Install</a> Local HTTPS on the machine that runs your services.</li>
-    <li><code>sudo local-https --install</code> creates your private CA, detects Pi-hole,
-      Technitium, AdGuard Home and Nginx, and asks before changing any of them.</li>
-    <li>Put the Root CA on each device: run <code>local-https --connect</code> and open the
-      link on the device, or copy <code>rootCA.crt</code> to it. Compare the fingerprint.</li>
-    <li>Optional: <code>sudo local-https --dns-record</code> adds a Pi-hole DNS record so
-      devices find the name.</li>
-    <li>Recommended: <code>sudo local-https --backup-root</code>, and keep the file off the
-      server.</li>
-  </ol>
-
-  <h2>Everyday commands</h2>
-  <table>
-    <tbody>
-      <tr><td><code>local-https --status</code></td><td>Version, CA, certificates, security mode, last run</td></tr>
-      <tr><td><code>local-https --list</code></td><td>Certificates with service, mode, expiry and last deployment</td></tr>
-      <tr><td><code>sudo local-https --doctor</code></td><td>Checks keys, chains, permissions, services, schedule and DNS, and suggests fixes (<code>--report</code> masks names for sharing)</td></tr>
-      <tr><td><code>sudo local-https --renew</code></td><td>Renews what is due. It also runs on its own on a schedule; <code>--force-renew</code> renews now</td></tr>
-      <tr><td><code>sudo local-https --configure</code></td><td>Detects services again and applies HTTPS to new ones</td></tr>
-      <tr><td><code>sudo local-https --add-cert ID ...</code></td><td>A certificate for any other program (PEM or PFX files, optional reload command)</td></tr>
-      <tr><td><code>local-https --print-ca</code>, <code>--export-ca</code>, <code>--fingerprint</code></td><td>The public Root CA certificate and its SHA-256 fingerprint</td></tr>
-      <tr><td><code>sudo local-https --backup</code> / <code>--restore FILE</code></td><td>Encrypted backup of configuration, CA and keys</td></tr>
-      <tr><td><code>sudo local-https --recover</code></td><td>Replaces keys or CAs that may have leaked and records them so they never return</td></tr>
-      <tr><td><code>sudo local-https --update</code></td><td>Installs a newer signed release; never automatic</td></tr>
-    </tbody>
-  </table>
-  <p>Add <code>--json</code> for machine-readable output, <code>--dry-run</code> to see a
-  change without making it, and <code>--yes</code> for scripts.</p>
-
-  <h2>Guides in the repository</h2>
-  <ul>
-    <li>Services: AdGuard Home, Nginx, local DNS records (<code>docs/integrations/</code>)</li>
-    <li>Root key protection and the offline root (<code>docs/security/root-key.md</code>)</li>
-    <li>Strict and compatibility modes (<code>docs/security/compatibility-mode.md</code>)</li>
-    <li>Upgrading from 1.x and moving to the new hierarchy (<code>docs/migration/</code>)</li>
-    <li>Testing your phones (<code>docs/compatibility/device-checklist.md</code>)</li>
-    <li>Release signing and verification (<code>docs/release/signing.md</code>)</li>
-  </ul>
-</main>
-<footer>
-  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
-  no analytics and no third-party resources.
-</footer>
+</div></footer>
 </body>
 </html>

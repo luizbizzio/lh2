@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0d0b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230c0d0b%27/%3E%3Cpath d=%27M7 6V26H25%27 fill=%27none%27 stroke=%27%236e6d62%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3Ccircle cx=%277%27 cy=%276%27 r=%274%27 fill=%27%23e9b54a%27/%3E%3Ccircle cx=%277%27 cy=%2716%27 r=%273%27 fill=%27%230c0d0b%27 stroke=%27%23e9b54a%27 stroke-width=%272%27/%3E%3Ccircle cx=%2725%27 cy=%2726%27 r=%272.6%27 fill=%27%23ebe8dd%27/%3E%3C/svg%3E">
+  <title>Supported programs: Local HTTPS</title>
+  <meta name="description" content="How Local HTTPS sets up Pi-hole, Technitium, AdGuard Home, Nginx and any other program: what it changes, how it renews and what happens if it fails.">
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7 6V26H25" fill="none" stroke="#6e6d62" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="7" cy="6" r="4" fill="#e9b54a"/>
+<circle cx="7" cy="16" r="3" fill="#0c0d0b" stroke="#e9b54a" stroke-width="2"/>
+<circle cx="7" cy="26" r="1.8" fill="#6e6d62"/>
+<circle cx="25" cy="26" r="2.6" fill="#ebe8dd"/></svg>Local HTTPS <span class="tag">beta</span></a>
+  <nav aria-label="Main"><a href="/install/">Install</a><a href="/programs/" aria-current="page">Programs</a><a href="/docs/">Docs</a><a href="/security/">Security</a><a href="/compatibility/">Compatibility</a><a href="/connect/">Connect</a></nav>
+</div></header>
+<main class="page"><div class="wrap">
+<p class="eyebrow">Supported programs</p>
+<h1>What it sets up, and how</h1>
+<p class="lead">For each program: how Local HTTPS finds it, exactly what it changes, how it renews and what
+happens when something goes wrong. Nothing here is changed without asking first.</p>
+
+<div class="toc">
+<a href="#pihole6">Pi-hole 6</a><a href="#pihole5">Pi-hole 5</a><a href="#technitium">Technitium</a>
+<a href="#adguard">AdGuard Home</a><a href="#nginx">Nginx</a><a href="#manual">Any other program</a>
+<a href="#tailscale">Tailscale</a><a href="#docker">Docker</a>
+</div>
+
+<div class="note">
+<p><strong>In every case</strong>:</p>
+<ul>
+<li>It asks first, and in a script nothing is configured unless you opt in with an environment variable.</li>
+<li>Each program gets its own key and its own folder, <code>/etc/local-https/deploy/&lt;name&gt;/</code>, readable only by the account that program runs as.</li>
+<li>Files are written to a temporary name, then renamed, so a program never reads half a file.</li>
+<li>After a change it connects to the program on the loopback address and checks that the certificate it
+serves is the new one. If not, it restores the previous files and settings and says what happened.</li>
+</ul>
+</div>
+<article class="prog" id="pihole6"><header><h2>Pi-hole 6</h2><span class="pill ok">tested with the real service</span><p>The built-in web server (FTL).</p></header><dl class="facts"><dt>Finds it by</dt><dd>The <code>pihole-FTL</code> command and its version.</dd><dt>Asks</dt><dd>“Apply HTTPS to Pi-hole now?” (default no). In a script: <code>LOCAL_HTTPS_AUTO_PIHOLE=1</code>.</dd><dt>Changes</dt><dd><p>One setting, through Pi-hole’s own tool and never by editing its TOML file: <code>pihole-FTL --config webserver.tls.cert</code>, pointed at <code>/etc/local-https/deploy/pihole/tls.pem</code> (certificate chain and key in one file, readable by the <code>pihole</code> group).</p><p>Pi-hole’s ports and everything else stay as they are.</p></dd><dt>Needs</dt><dd>Compatibility mode, with your approval. FTL’s TLS library (mbed TLS) cannot read the strict form of the name limits, so this one program gets its certificates from a separate, narrower intermediate whose limits are marked non-critical. Clients that understand them still enforce them. <a href="/security/">What that costs.</a></dd><dt>Renewal</dt><dd>FTL has to restart to load a new certificate, so DNS pauses for about two seconds. Renewals wait for the restart window (02:00 to 05:00) unless the certificate is close to expiring.</dd><dt>If it fails</dt><dd>The previous setting and file are restored and FTL is restarted. <code>--uninstall --purge-certs</code> switches FTL back to its own certificate first.</dd></dl></article>
+<article class="prog" id="pihole5"><header><h2>Pi-hole 5</h2><span class="pill ok">tested on its layout</span><span class="pill warn">end of life</span><p>The web server is Lighttpd.</p></header><dl class="facts"><dt>Finds it by</dt><dd>The Pi-hole 5 files and an active <code>lighttpd</code> service.</dd><dt>Changes</dt><dd><p>One block in the Lighttpd configuration, between <code># BEGIN local-https</code> and <code># END local-https</code>: HTTPS on port 443 with the certificate file, and a redirect from port 80 <code>/admin</code> to your domain. Nothing outside the markers is touched.</p></dd><dt>Needs</dt><dd>Lighttpd’s <code>mod_openssl</code> module (<code>lighttpd-mod-openssl</code>).</dd><dt>Renewal</dt><dd>Checks the configuration with <code>lighttpd -tt</code>, then restarts Lighttpd.</dd><dt>If it fails</dt><dd>If the check or the restart fails, the previous configuration and files are restored and Lighttpd is restarted.</dd><dt>Note</dt><dd>Pi-hole 5 is no longer maintained. The test uses its layout with the real Lighttpd.</dd></dl></article>
+<article class="prog" id="technitium"><header><h2>Technitium DNS Server</h2><span class="pill ok">tested with the real service</span><p>The DNS server and its web console.</p></header><dl class="facts"><dt>Finds it by</dt><dd>Its systemd service, or its web console answering on the loopback address.</dd><dt>Asks</dt><dd>“Use Local HTTPS for Technitium’s web interface?”, and says that it restarts the service once. In a script it goes ahead only when you pass its login in <code>LOCAL_HTTPS_TECH_PASS</code>.</dd><dt>Changes</dt><dd><ul><li>Through Technitium’s API on the loopback address, with your admin login (used for that one run and never stored): the web service certificate is set to <code>/etc/local-https/deploy/technitium/server.pfx</code>, with its password.</li><li>If the service runs as a non-root user, a systemd drop-in gives it read-only access to that one folder, and the folder is readable by the service’s group.</li></ul></dd><dt>Renewal</dt><dd>No restart. Technitium looks at the file every minute and loads a new one by itself, so DNS does not pause. If it has not loaded it within a few minutes, Local HTTPS restarts it once.</dd><dt>If it fails</dt><dd>If Technitium does not serve the new certificate, the previous PFX is put back.</dd></dl></article>
+<article class="prog" id="adguard"><header><h2>AdGuard Home</h2><span class="pill ok">tested with the real service</span><p>A native install (its install script or the release archive).</p></header><dl class="facts"><dt>Finds it by</dt><dd>The <code>AdGuardHome</code> systemd service and its configuration file.</dd><dt>Asks</dt><dd>First, and for AdGuard Home’s user and password, used once and never stored.</dd><dt>Changes</dt><dd>Through AdGuard Home’s own API: encryption on, the two file paths, the server name and, if encryption was off, the HTTPS port. It reads the current settings first and sends them back with only those changes, so every other setting stays.</dd><dt>Renewal</dt><dd>From version 0.107.72 AdGuard Home watches the files and loads the new pair without a restart. On older versions Local HTTPS restarts it once, and prints how long DNS stopped.</dd><dt>If it fails</dt><dd>If AdGuard Home refuses the files, its previous settings are put back.</dd><dt>Not covered</dt><dd>The snap package and containers: use a <a href="#manual">manual certificate</a> and point AdGuard Home at the files.</dd></dl></article>
+<article class="prog" id="nginx"><header><h2>Nginx</h2><span class="pill ok">tested with the real service</span><p>It never edits your server blocks.</p></header><dl class="facts"><dt>Finds it by</dt><dd>The <code>nginx</code> command or its configuration folder.</dd><dt>Changes</dt><dd><p>It writes a snippet, <code>/etc/nginx/snippets/local-https.conf</code>, with two lines: <code>ssl_certificate</code> and <code>ssl_certificate_key</code>. A file at that path that it did not write is never replaced.</p><p>You include it where you want the certificate:</p><pre><code>server {
+    listen 443 ssl;
+    server_name nas.home.arpa;
+    include /etc/nginx/snippets/local-https.conf;
+}</code></pre><p>Then run <code>local-https --configure</code> again to check it.</p></dd><dt>Renewal</dt><dd>Writes the new files, runs <code>nginx -t</code> and reloads gracefully: the new certificate is used for new connections, and existing ones finish.</dd><dt>If it fails</dt><dd>If <code>nginx -t</code> fails (even for an unrelated mistake), Nginx is not reloaded, the old files come back and it keeps serving the old certificate until you fix the configuration.</dd><dt>Uninstall</dt><dd><code>--purge-certs</code> refuses while the configuration still includes the snippet, because Nginx would fail to start.</dd></dl></article>
+<article class="prog" id="manual"><header><h2>Any other program</h2><span class="pill ok">works with anything that reads files</span><p>Proxmox, Jellyfin, Grafana, Cockpit, Home Assistant, your own services.</p></header><dl class="facts"><dt>How</dt><dd><pre><code>local-https --add-cert grafana --name grafana.home.arpa \
+  --out fullchain:/etc/grafana/tls/cert.pem \
+  --out key:/etc/grafana/tls/key.pem \
+  --owner root --group grafana --mode 0640 \
+  --reload "systemctl reload grafana-server"</code></pre></dd><dt>Formats</dt><dd><code>cert</code>, <code>chain</code>, <code>fullchain</code>, <code>key</code>, <code>bundle</code> (certificate, chain and key in one file), <code>legacy-pem</code>, <code>pfx</code>, <code>der</code>.</dd><dt>Reload</dt><dd>An optional command, run without a shell, after the files change. An optional <code>--health host:port</code> makes it connect and check the certificate afterwards.</dd><dt>Also</dt><dd>This is the path on Windows and for programs not listed above. Proxmox, Jellyfin, Grafana and Cockpit have no built-in setup yet.</dd></dl></article>
+<article class="prog" id="tailscale"><header><h2>Tailscale</h2><span class="pill warn">optional</span><p>Not a program to set up: a source of names.</p></header><dl class="facts"><dt>What</dt><dd>If Tailscale is installed and logged in, the node’s tailnet name (like <code>host.tailxxxx.ts.net</code>) can be added to the certificates, so the same service opens by that name from anywhere on your tailnet.</dd><dt>Limit</dt><dd>It is added only inside the names that were approved at install time, never silently.</dd></dl></article>
+<article class="prog" id="docker"><header><h2>Docker</h2><span class="pill ok">image tested</span><p>For services that run in containers.</p></header><dl class="facts"><dt>How</dt><dd>A small image that runs as a normal user and keeps its state on a volume. <code>local-https run</code> renews on a schedule and writes the certificates to <code>/data/exports</code>, which other containers mount. It does not change services on the host.</dd><dt>Note</dt><dd>Containers that read the files need a reload (or a restart) of their own to pick up a renewed certificate.</dd></dl></article>
+
+<h2>Not yet</h2>
+<p class="lead">Proxmox VE, Jellyfin, Grafana, Cockpit, OpenMediaVault, Portainer and Home Assistant have no built-in setup.
+A manual certificate works for all of them today. Which ones get one depends on a test with the real program.</p>
+</div></main>
+<footer class="site-footer"><div class="wrap">
+  <p>Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.</p>
+  <nav aria-label="Project">
+    <a href="https://github.com/luizbizzio/lh2">Source</a>
+    <a href="https://github.com/luizbizzio/lh2/blob/main/SECURITY.md">Report a vulnerability</a>
+    <a href="/brand/">Brand</a>
+  </nav>
+</div></footer>
+</body>
+</html>

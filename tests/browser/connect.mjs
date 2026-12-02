@@ -25,7 +25,7 @@ const engine = { chromium, firefox, webkit }[engineName];
 if (!engine || !base || !fixDir) { console.error('usage: node connect.mjs <engine> <base> <fixture dir>'); process.exit(2); }
 const fix = JSON.parse(readFileSync(join(fixDir, 'fixture.json'), 'utf8'));
 const origin = new URL(base).origin;
-const allowed = new Set(['/connect/', '/assets/style.css', '/assets/theme.js', '/connect/wasm_exec.js', '/connect/connect.js', '/connect/connect.wasm']);
+const allowed = new Set(['/connect/', '/assets/style.css', '/connect/wasm_exec.js', '/connect/connect.js', '/connect/connect.wasm']);
 
 const secrets = [fix.derB64, fix.derB64url, fix.sha256hex, fix.sha256hex.toUpperCase(), fix.sha256, fix.sha256.replaceAll(':', '')];
 const pieces = new Set();

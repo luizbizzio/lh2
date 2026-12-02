@@ -6,71 +6,146 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
-  <title>Local HTTPS: trusted HTTPS for your home network</title>
-  <meta name="description" content="Local HTTPS gives Pi-hole, Technitium and your other home services trusted HTTPS certificates from your own private CA.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0d0b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230c0d0b%27/%3E%3Cpath d=%27M7 6V26H25%27 fill=%27none%27 stroke=%27%236e6d62%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3Ccircle cx=%277%27 cy=%276%27 r=%274%27 fill=%27%23e9b54a%27/%3E%3Ccircle cx=%277%27 cy=%2716%27 r=%273%27 fill=%27%230c0d0b%27 stroke=%27%23e9b54a%27 stroke-width=%272%27/%3E%3Ccircle cx=%2725%27 cy=%2726%27 r=%272.6%27 fill=%27%23ebe8dd%27/%3E%3C/svg%3E">
+  <title>Local HTTPS: HTTPS that your own devices trust</title>
+  <meta name="description" content="A private certificate authority for your home network. Local HTTPS keeps Pi-hole, Technitium, AdGuard Home, Nginx and other services supplied with certificates that renew themselves.">
   <link rel="stylesheet" href="/assets/style.css">
-  <script src="/assets/theme.js"></script>
 </head>
 <body>
-<header>
-  <a class="brand" href="/">Local HTTPS</a>
-  <nav>
-    <a href="/install/">Install</a>
-    <a href="/docs/">Docs</a>
-    <a href="/security/">Security</a>
-    <a href="/compatibility/">Compatibility</a>
-    <a href="/connect/">Connect a device</a>
-    <button id="theme" class="button" type="button">Light / dark</button>
-  </nav>
-</header>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7 6V26H25" fill="none" stroke="#6e6d62" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="7" cy="6" r="4" fill="#e9b54a"/>
+<circle cx="7" cy="16" r="3" fill="#0c0d0b" stroke="#e9b54a" stroke-width="2"/>
+<circle cx="7" cy="26" r="1.8" fill="#6e6d62"/>
+<circle cx="25" cy="26" r="2.6" fill="#ebe8dd"/></svg>Local HTTPS <span class="tag">beta</span></a>
+  <nav aria-label="Main"><a href="/install/">Install</a><a href="/programs/">Programs</a><a href="/docs/">Docs</a><a href="/security/">Security</a><a href="/compatibility/">Compatibility</a><a href="/connect/">Connect</a></nav>
+</div></header>
+<div class="strip"><div class="wrap"><b>Beta.</b> 2.0.0-beta.1 is a pre-release. Nothing updates to it by itself:
+you ask for it by name. <a href="/install/">How</a></div></div>
 <main>
-  <h1>Trusted HTTPS for your home network</h1>
-  <p class="lead">Local HTTPS runs your own private certificate authority and keeps
-  certificates for Pi-hole, Technitium and your other services valid,
-  renewed and deployed. Your devices trust it once; no warnings after that.</p>
-
-  <h2>Install</h2>
-  <p>Linux, macOS or FreeBSD:</p>
-  <pre>curl -fsSL https://github.com/luizbizzio/local-https/releases/latest/download/install.sh | sh</pre>
-  <p>Windows (PowerShell, as Administrator):</p>
-  <pre>irm https://github.com/luizbizzio/local-https/releases/latest/download/install.ps1 -OutFile install.ps1; .\install.ps1</pre>
-  <p>Docker: a small unprivileged image that keeps its state on a volume and exports
-  certificates for other containers. See <a href="/install/">Install</a>.</p>
-  <p>The installers verify the release signature before anything is installed, and
-  there is no option to skip it. You can also download, read and verify the installer
-  first; <a href="/install/">Install</a> explains how.</p>
-
-  <h2>What it does</h2>
-  <div class="card">
-    <ul>
-      <li>Creates a private Root CA once. Service certificates come from an intermediate CA
-        that may only sign your own local names and networks (name constraints).</li>
-      <li>Detects Pi-hole, Technitium, AdGuard Home and Nginx and sets them up when you
-        approve, with automatic renewal and a health check after every change. A failed
-        change is rolled back. Any other program can use a manual certificate.</li>
-      <li>Keeps working installations of version 1.x as they are: same root, same files.</li>
-      <li>Encrypted backups, an optional offline root key, and recovery tools for keys
-        that may have been exposed.</li>
-    </ul>
+<section class="hero"><div class="wrap">
+  <div>
+    <p class="eyebrow">A private CA for your home network</p>
+    <h1>HTTPS that your own devices trust.</h1>
+    <p class="lead">Local HTTPS runs a certificate authority on your own machine and keeps Pi-hole,
+    Technitium, AdGuard Home, Nginx and anything else supplied with certificates that renew
+    themselves. You trust the root once on each device, and the browser warnings stop.</p>
+    <div class="buttons">
+      <a class="btn primary" href="/install/">Install the beta</a>
+      <a class="btn" href="/programs/">Supported programs</a>
+    </div>
+    <p class="meta">Linux · macOS · Windows · FreeBSD · Docker · MPL 2.0</p>
   </div>
+  <div>
+    <div class="term" role="img" aria-label="Example of an installation on a Raspberry Pi with Technitium">
+      <div class="bar"><i></i><i></i><i></i>&nbsp;rpi5</div>
+<pre><span class="t-d">$</span> curl -fsSL .../install.sh \
+    | LOCAL_HTTPS_VERSION=2.0.0-beta.1 sh
 
-  <h2>Put the Root CA on your devices</h2>
-  <p>Run <code>local-https --connect</code> on your server and open the link it prints on each
-  device, or copy <code>rootCA.crt</code> to the device yourself.
-  <a href="/connect/">The connect page</a> shows the fingerprint and explains the steps for
-  each system.</p>
+<span class="t-ok">✓</span> Signature verified (OpenSSL 3.0.22)
+<span class="t-ok">✓</span> local-https 2.0.0-beta.1 installed
 
-  <h2>Security, honestly</h2>
-  <p>Anyone who has your Root CA private key can create certificates your devices trust for
-  any website. Keep the server secure, make an encrypted root backup, and consider taking the
-  root key offline. <a href="/security/">Security</a> states what the protections do and do
-  not cover, and <a href="/compatibility/">Compatibility</a> what has been tested.</p>
-  <p>Source code: <a href="https://github.com/luizbizzio/local-https">github.com/luizbizzio/local-https</a>.</p>
+<span class="t-q">?</span> Certificate domain <span class="t-d">[rpi5.home.arpa]</span>:
+
+  <span class="t-d">Domain</span>        <span class="t-b">rpi5.home.arpa</span>  <span class="t-d">(and rpi5)</span>
+  <span class="t-d">Root CA</span>       new, 10 years, key stays on this host
+  <span class="t-d">Certificates</span>  7 days, renewed automatically
+  <span class="t-d">Services</span>      Technitium found
+
+<span class="t-q">?</span> Continue? <span class="t-d">[y/N]</span> y
+<span class="t-q">?</span> Use it for Technitium's web interface?
+  Restarts it once, DNS pauses ~2 s <span class="t-d">[y/N]</span> y
+
+<span class="t-ok">✓</span> Root CA created
+<span class="t-ok">✓</span> Automatic renewal on <span class="t-d">(twice a day)</span>
+<span class="t-ok">✓</span> Technitium serves the new certificate
+
+  <span class="t-d">Next</span>
+    <span class="t-w">local-https --connect</span>   trust the root
+    <span class="t-w">local-https --status</span>    check everything</pre>
+    </div>
+    <p class="caption">An installation on a Raspberry Pi that runs Technitium.</p>
+  </div>
+</div></section>
+
+<section class="block"><div class="wrap">
+<div class="sec-head"><div class="sec-label"><b>01</b>How it works</div><div><h2>Three steps, then you forget it</h2></div></div>
+
+  <ol class="steps">
+    <li><span class="n">01 / INSTALL</span><h3>One command</h3>
+      <p>It downloads the binary, checks its signature and creates your CA. It asks before it
+      touches any service it finds.</p></li>
+    <li><span class="n">02 / TRUST</span><h3>The root, once per device</h3>
+      <p>Put the public Root CA on each phone and computer. The fingerprint is compared with the one
+      your server prints, so you know the certificate is yours.</p></li>
+    <li><span class="n">03 / LEAVE IT</span><h3>It renews itself</h3>
+      <p>Certificates last seven days. Twice a day it checks them, and renews with three days left. Every
+      change is checked by connecting to the service, and undone if the check fails.</p></li>
+  </ol>
+</div></section>
+
+<section class="block"><div class="wrap">
+<div class="sec-head"><div class="sec-label"><b>02</b>Programs</div><div><h2>What it can set up for you</h2><p>It looks for these, asks, and shows what it changed.</p></div></div>
+
+  <div class="table-wrap"><table>
+    <thead><tr><th>Program</th><th>How the certificate gets there</th><th>On renewal</th></tr></thead>
+    <tbody>
+      <tr><td>Pi-hole 6</td><td class="wide">pihole-FTL's own settings</td><td class="wide">Restarts (about 2 s of DNS), at night</td></tr>
+      <tr><td>Pi-hole 5</td><td class="wide">A block in Lighttpd's configuration</td><td class="wide">Restarts Lighttpd</td></tr>
+      <tr><td>Technitium DNS</td><td class="wide">Its admin API, with a PFX file</td><td class="wide">No restart: it reloads the file itself</td></tr>
+      <tr><td>AdGuard Home</td><td class="wide">Its admin API</td><td class="wide">No restart on 0.107.72 and newer</td></tr>
+      <tr><td>Nginx</td><td class="wide">A snippet you include in your server blocks</td><td class="wide">Graceful reload after <code>nginx -t</code></td></tr>
+      <tr><td>Anything else</td><td class="wide">PEM or PFX files in a folder you choose</td><td class="wide">Your reload command</td></tr>
+    </tbody>
+  </table></div>
+  <p><a href="/programs/">How each one is set up, file by file &rarr;</a></p>
+</div></section>
+
+<section class="block"><div class="wrap">
+<div class="sec-head"><div class="sec-label"><b>03</b>What you get</div><div><h2>Fewer ways for it to go wrong</h2></div></div>
+
+  <div class="facts-grid">
+    <div class="fact"><h3>A CA that signs only your names</h3>
+      <p>Certificates come from an intermediate that X.509 name constraints limit to your local names
+      and private networks. If its key leaked, it could not sign a public website for a client that
+      enforces them.</p></div>
+    <div class="fact"><h3>A key for each service</h3>
+      <p>Every service has its own key, readable only by that service, and a new key at every renewal.</p></div>
+    <div class="fact"><h3>Rollback</h3>
+      <p>After a change it connects to the service and compares the certificate it gets. If that fails,
+      the old files and settings come back.</p></div>
+    <div class="fact"><h3>Backup and recovery</h3>
+      <p>Encrypted root backup, an optional offline root, and <code>--recover</code> for keys that may have
+      leaked. A key marked compromised can never come back from a restore.</p></div>
+    <div class="fact"><h3>Signed releases</h3>
+      <p>Signed with keys kept offline. The installers and <code>--update</code> verify the signature, size and
+      SHA-256, refuse older versions, and never update on their own.</p></div>
+    <div class="fact"><h3>Upgrades from 1.x</h3>
+      <p>Same root, same files, same group and schedule. Your devices trust nothing new.</p></div>
+  </div>
+</div></section>
+
+<section class="block"><div class="wrap">
+<div class="sec-head"><div class="sec-label"><b>04</b>The weak spot</div><div><h2>Say it plainly</h2></div></div>
+
+  <div class="note bad">
+    <p><strong>The Root CA key is the one thing to protect.</strong> Whoever has it can create certificates
+    that your devices trust for any website. It stays on your server in a file only root can read, and the
+    name limits do not apply to the root itself. Make an encrypted backup, and consider taking the root
+    offline. <a href="/security/">What the protections cover, and what they do not.</a></p>
+  </div>
+</div></section>
 </main>
-<footer>
-  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
-  no analytics and no third-party resources.
-</footer>
+<footer class="site-footer"><div class="wrap">
+  <p>Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.</p>
+  <nav aria-label="Project">
+    <a href="https://github.com/luizbizzio/lh2">Source</a>
+    <a href="https://github.com/luizbizzio/lh2/blob/main/SECURITY.md">Report a vulnerability</a>
+    <a href="/brand/">Brand</a>
+  </nav>
+</div></footer>
 </body>
 </html>

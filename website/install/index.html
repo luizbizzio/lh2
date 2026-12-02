@@ -6,76 +6,80 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0d0b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230c0d0b%27/%3E%3Cpath d=%27M7 6V26H25%27 fill=%27none%27 stroke=%27%236e6d62%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3Ccircle cx=%277%27 cy=%276%27 r=%274%27 fill=%27%23e9b54a%27/%3E%3Ccircle cx=%277%27 cy=%2716%27 r=%273%27 fill=%27%230c0d0b%27 stroke=%27%23e9b54a%27 stroke-width=%272%27/%3E%3Ccircle cx=%2725%27 cy=%2726%27 r=%272.6%27 fill=%27%23ebe8dd%27/%3E%3C/svg%3E">
   <title>Install: Local HTTPS</title>
+  <meta name="description" content="Install the Local HTTPS beta on Linux, macOS, FreeBSD, Windows or Docker. The installer verifies the release signature first.">
   <link rel="stylesheet" href="/assets/style.css">
-  <script src="/assets/theme.js"></script>
 </head>
 <body>
-<header>
-  <a class="brand" href="/">Local HTTPS</a>
-  <nav>
-    <a href="/install/">Install</a>
-    <a href="/docs/">Docs</a>
-    <a href="/security/">Security</a>
-    <a href="/compatibility/">Compatibility</a>
-    <a href="/connect/">Connect a device</a>
-    <button id="theme" class="button" type="button">Light / dark</button>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7 6V26H25" fill="none" stroke="#6e6d62" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="7" cy="6" r="4" fill="#e9b54a"/>
+<circle cx="7" cy="16" r="3" fill="#0c0d0b" stroke="#e9b54a" stroke-width="2"/>
+<circle cx="7" cy="26" r="1.8" fill="#6e6d62"/>
+<circle cx="25" cy="26" r="2.6" fill="#ebe8dd"/></svg>Local HTTPS <span class="tag">beta</span></a>
+  <nav aria-label="Main"><a href="/install/" aria-current="page">Install</a><a href="/programs/">Programs</a><a href="/docs/">Docs</a><a href="/security/">Security</a><a href="/compatibility/">Compatibility</a><a href="/connect/">Connect</a></nav>
+</div></header>
+<main class="page"><div class="wrap narrow">
+<p class="eyebrow">Install</p>
+<h1>One command per system</h1>
+<p class="lead">The installer picks the right binary for your system and verifies its signature before it changes
+anything. There is no option to skip that check.</p>
+
+<div class="note">
+<p><strong>This is a beta (2.0.0-beta.1).</strong> It is published as a pre-release, so nothing updates to it on its own:
+the installers ignore a pre-release unless you name its version, as below. Version 1.x installations are not touched
+until you install it.</p>
+</div>
+
+<h2>Linux, macOS, FreeBSD</h2>
+<pre><code>curl -fsSL https://github.com/luizbizzio/lh2/releases/download/v2.0.0-beta.1/install.sh | LOCAL_HTTPS_VERSION=2.0.0-beta.1 sh</code></pre>
+<p>It asks for administrator rights (sudo) only for the last step, and says why. It runs the new binary before replacing
+anything and keeps the previous one until the next renewal succeeds.</p>
+
+<h2>Windows (PowerShell)</h2>
+<pre><code>Invoke-WebRequest https://github.com/luizbizzio/lh2/releases/download/v2.0.0-beta.1/install.ps1 -OutFile install.ps1
+.\install.ps1 -Version 2.0.0-beta.1</code></pre>
+<p>It asks for elevation with the normal Windows prompt and never bypasses it or the execution policy. Afterwards,
+<code>local-https</code> works from any terminal.</p>
+
+<h2>Docker</h2>
+<p>The image holds only the static binary, runs as an unprivileged user and keeps its state on the <code>/data</code> volume.
+No image is published yet; build it from the repository:</p>
+<pre><code>docker build -t local-https .
+docker run --rm -v local-https:/data local-https --install --domain home.arpa --yes
+docker run -d --name local-https -v local-https:/data local-https</code></pre>
+<p>The last command keeps renewing. Other containers read the certificates from <code>/data/exports</code>.</p>
+
+<h2>Read it first, then run it</h2>
+<ol>
+  <li>Download <code>install.sh</code> (or <code>install.ps1</code>) from the <a href="https://github.com/luizbizzio/lh2/releases/tag/v2.0.0-beta.1">release page</a>.</li>
+  <li>Read it. It is short, and the release signing keys are written at its top.</li>
+  <li>Compare those keys with the public keys in the repository (<code>internal/release/keys/</code>), which are also built into the program.</li>
+  <li>Run it. It checks the signature of the release manifest (OpenSSL, LibreSSL, .NET or a small pinned verifier), then the binary’s size and SHA-256.</li>
+</ol>
+
+<h2>Coming from 1.x</h2>
+<p>Installing the beta over a 1.x installation <strong>adopts</strong> it: same Root CA, same files in
+<code>/etc/ssl/servercerts</code>, same <code>certs</code> group, same 40-day certificates and schedule. Your devices trust nothing new.
+It is a beta, so copy <code>/etc/ssl/servercerts</code> and <code>/var/lib/local-https</code> first. Moving to the new certificate
+hierarchy is a separate step you choose (<code>local-https --new-hierarchy</code>).</p>
+
+<h2>Remove it</h2>
+<pre><code>sudo local-https --uninstall</code></pre>
+<p>Keys, certificates and configuration stay unless you add <code>--purge-certs</code> and confirm. Purging deletes the Root CA
+for good, so the devices that trusted it should drop it too.</p>
+</div></main>
+<footer class="site-footer"><div class="wrap">
+  <p>Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.</p>
+  <nav aria-label="Project">
+    <a href="https://github.com/luizbizzio/lh2">Source</a>
+    <a href="https://github.com/luizbizzio/lh2/blob/main/SECURITY.md">Report a vulnerability</a>
+    <a href="/brand/">Brand</a>
   </nav>
-</header>
-<main>
-  <h1>Install</h1>
-  <p class="lead">One command per system. The installer picks the right binary for your
-  system and verifies its signature before anything is installed. There is no option to
-  skip that check.</p>
-
-  <h2>Linux, macOS, FreeBSD</h2>
-  <pre>curl -fsSL https://github.com/luizbizzio/local-https/releases/latest/download/install.sh | sh</pre>
-  <p>It asks for administrator rights (sudo) only for the final step, and says why.</p>
-
-  <h2>Windows (PowerShell)</h2>
-  <pre>irm https://github.com/luizbizzio/local-https/releases/latest/download/install.ps1 -OutFile install.ps1
-.\install.ps1</pre>
-  <p>It asks for elevation through the normal Windows prompt. It never bypasses UAC or
-  the execution policy. Afterwards, run <code>local-https</code> from any terminal.</p>
-
-  <h2>Docker</h2>
-  <p>The image holds only the static binary, runs as an unprivileged user and keeps all
-  state on the <code>/data</code> volume. It does not change services on the host.
-  Other containers read the certificates from <code>/data/exports</code>.</p>
-  <pre>docker run --rm -v local-https:/data IMAGE --install --domain home.arpa --yes
-docker run --rm -v local-https:/data IMAGE --add-cert web --name web.home.arpa \
-    --no-host-identity --out bundle:/data/exports/web.pem
-docker run -d --name local-https -v local-https:/data IMAGE</pre>
-  <p>The last command keeps the container running and renews certificates. Replace
-  <code>IMAGE</code> with the published image named in the release notes. Until an image
-  is published, build it from the repository with <code>docker build -t local-https .</code>.</p>
-
-  <h2>Download, read, verify, then run</h2>
-  <p>If you prefer not to pipe a script into a shell:</p>
-  <ol>
-    <li>Download <code>install.sh</code> (or <code>install.ps1</code>) from the release page.</li>
-    <li>Read it. It is short, and the release signing keys are written at its top.</li>
-    <li>Compare those keys with the public keys in the repository
-      (<code>internal/release/keys/</code>), which are also built into the program.</li>
-    <li>Run it. It downloads the release manifest, verifies the signature with OpenSSL,
-      LibreSSL, .NET or a small pinned verifier, then checks the binary's size and SHA-256.</li>
-  </ol>
-
-  <h2>Coming from version 1.x</h2>
-  <p>Run <code>local-https --update</code> as before, or the installer above. Your Root CA,
-  files, schedule and commands stay as they are, and devices do not need to trust anything
-  new. Moving to the new certificate hierarchy is a separate, explicit step
-  (<code>local-https --new-hierarchy</code>).</p>
-
-  <h2>Uninstall</h2>
-  <pre>sudo local-https --uninstall</pre>
-  <p>Keys, certificates and the configuration are kept unless you add
-  <code>--purge-certs</code> and confirm it.</p>
-</main>
-<footer>
-  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
-  no analytics and no third-party resources.
-</footer>
+</div></footer>
 </body>
 </html>

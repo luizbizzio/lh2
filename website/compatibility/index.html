@@ -6,75 +6,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0d0b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230c0d0b%27/%3E%3Cpath d=%27M7 6V26H25%27 fill=%27none%27 stroke=%27%236e6d62%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3Ccircle cx=%277%27 cy=%276%27 r=%274%27 fill=%27%23e9b54a%27/%3E%3Ccircle cx=%277%27 cy=%2716%27 r=%273%27 fill=%27%230c0d0b%27 stroke=%27%23e9b54a%27 stroke-width=%272%27/%3E%3Ccircle cx=%2725%27 cy=%2726%27 r=%272.6%27 fill=%27%23ebe8dd%27/%3E%3C/svg%3E">
   <title>Compatibility: Local HTTPS</title>
+  <meta name="description" content="The programs, systems and devices Local HTTPS has been tested with, and how.">
   <link rel="stylesheet" href="/assets/style.css">
-  <script src="/assets/theme.js"></script>
 </head>
 <body>
-<header>
-  <a class="brand" href="/">Local HTTPS</a>
-  <nav>
-    <a href="/install/">Install</a>
-    <a href="/docs/">Docs</a>
-    <a href="/security/">Security</a>
-    <a href="/compatibility/">Compatibility</a>
-    <a href="/connect/">Connect a device</a>
-    <button id="theme" class="button" type="button">Light / dark</button>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7 6V26H25" fill="none" stroke="#6e6d62" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="7" cy="6" r="4" fill="#e9b54a"/>
+<circle cx="7" cy="16" r="3" fill="#0c0d0b" stroke="#e9b54a" stroke-width="2"/>
+<circle cx="7" cy="26" r="1.8" fill="#6e6d62"/>
+<circle cx="25" cy="26" r="2.6" fill="#ebe8dd"/></svg>Local HTTPS <span class="tag">beta</span></a>
+  <nav aria-label="Main"><a href="/install/">Install</a><a href="/programs/">Programs</a><a href="/docs/">Docs</a><a href="/security/">Security</a><a href="/compatibility/" aria-current="page">Compatibility</a><a href="/connect/">Connect</a></nav>
+</div></header>
+<main class="page"><div class="wrap">
+<p class="eyebrow">Compatibility</p>
+<h1>What has been tested, and how</h1>
+<p class="lead">“Tested” means an automated test on a disposable machine, or a recorded manual run. Everything else is marked as it is.</p>
+
+<h2>Programs</h2>
+<div class="table-wrap"><table><thead><tr><th>Program</th><th>Status</th></tr></thead><tbody><tr><td>Pi-hole 6 (built-in web server)</td><td class="wide">Tested with the real Pi-hole. Uses the compatibility intermediate, with your approval.</td></tr><tr><td>Pi-hole 5 web server (Lighttpd)</td><td class="wide">Tested on Pi-hole 5’s layout with the real Lighttpd.</td></tr><tr><td>Technitium DNS Server</td><td class="wide">Tested with the real server; renewals without a restart.</td></tr><tr><td>AdGuard Home (native install)</td><td class="wide">Tested with v1.0.0; renewals without a restart. Snap and containers: manual certificate.</td></tr><tr><td>Nginx</td><td class="wide">Tested with Ubuntu’s package; you include a snippet in your server blocks.</td></tr><tr><td>Anything that reads PEM or PFX files</td><td class="wide">Manual certificates with an optional reload command and health check.</td></tr><tr><td>Proxmox VE, Jellyfin, Grafana, Cockpit, Home Assistant</td><td class="wide">No built-in setup yet; use a manual certificate.</td></tr></tbody></table></div>
+
+<h2>Systems</h2>
+<div class="table-wrap"><table><thead><tr><th>System</th><th>Status</th></tr></thead><tbody><tr><td>Linux amd64 (including Alpine)</td><td class="wide">Tested: installer, schedule, programs, upgrade from 1.x.</td></tr><tr><td>Linux arm64</td><td class="wide">Unit tests run on arm64 machines in CI. A Raspberry Pi 5 installation also worked by hand.</td></tr><tr><td>Linux ARMv7</td><td class="wide">Built; not run yet.</td></tr><tr><td>Linux ARMv6 (Raspberry Pi Zero and 1)</td><td class="wide">Built; runs under emulation, not yet on a real board.</td></tr><tr><td>Windows amd64</td><td class="wide">Tested: installer, Task Scheduler, file permissions, update. Manual certificates only.</td></tr><tr><td>Windows arm64</td><td class="wide">Unit tests run on arm64 machines in CI.</td></tr><tr><td>macOS on Apple silicon</td><td class="wide">Tested: installer, launchd schedule.</td></tr><tr><td>macOS on Intel</td><td class="wide">Built; not run yet.</td></tr><tr><td>FreeBSD amd64, arm64</td><td class="wide">Built; not run on FreeBSD yet.</td></tr><tr><td>Docker</td><td class="wide">Image tested (amd64); built for amd64, arm64, ARMv7, ARMv6.</td></tr></tbody></table></div>
+
+<h2>Devices that trust your Root CA</h2>
+<div class="table-wrap"><table><thead><tr><th>Client</th><th>Status</th></tr></thead><tbody><tr><td>Chrome / Chromium, Edge, Firefox, Safari engine (WebKit)</td><td class="wide">Tested in CI; name constraints enforced.</td></tr><tr><td>Windows, macOS, OpenSSL, NSS, Go, .NET</td><td class="wide">Tested in CI; name constraints enforced.</td></tr><tr><td>iPhone and iPad, Android</td><td class="wide">Not tested yet: a manual checklist is provided. Many Android apps ignore certificates installed by the user; that is an Android rule.</td></tr></tbody></table></div>
+
+<p>The complete matrix, with the test behind each line, is in the repository
+(<code>docs/compatibility/support-matrix.md</code>).</p>
+</div></main>
+<footer class="site-footer"><div class="wrap">
+  <p>Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.</p>
+  <nav aria-label="Project">
+    <a href="https://github.com/luizbizzio/lh2">Source</a>
+    <a href="https://github.com/luizbizzio/lh2/blob/main/SECURITY.md">Report a vulnerability</a>
+    <a href="/brand/">Brand</a>
   </nav>
-</header>
-<main>
-  <h1>Compatibility</h1>
-  <p class="lead">What has been tested, and how. "Tested" means an automated test on a
-  disposable machine or a recorded manual run; everything else is marked.</p>
-
-  <h2>Services</h2>
-  <table>
-    <thead><tr><th>Service</th><th>Status</th></tr></thead>
-    <tbody>
-      <tr><td>Pi-hole 6 (built-in web server)</td><td>Tested with the real Pi-hole. Uses the compatibility intermediate, with your approval (see Security).</td></tr>
-      <tr><td>Pi-hole 5 web server (Lighttpd)</td><td>Tested on Pi-hole 5's layout with the real Lighttpd</td></tr>
-      <tr><td>Technitium DNS Server</td><td>Tested with the real server; renewals without a restart</td></tr>
-      <tr><td>AdGuard Home (native install)</td><td>Tested with v1.0.0; renewals without a restart. Snap and container installs: manual certificate.</td></tr>
-      <tr><td>Nginx</td><td>Tested with Ubuntu's package; you include a snippet in your server blocks</td></tr>
-      <tr><td>Anything that reads PEM or PFX files</td><td>Manual certificates with an optional reload command and health check</td></tr>
-      <tr><td>Proxmox VE, Jellyfin, Grafana, Cockpit, Home Assistant, ...</td><td>Not integrated yet; use a manual certificate</td></tr>
-    </tbody>
-  </table>
-
-  <h2>Systems</h2>
-  <table>
-    <thead><tr><th>System</th><th>Status</th></tr></thead>
-    <tbody>
-      <tr><td>Linux amd64 (including Alpine)</td><td>Tested: installer, schedule, services, upgrade from 1.x</td></tr>
-      <tr><td>Linux arm64</td><td>Unit tests run on arm64 machines in CI</td></tr>
-      <tr><td>Linux ARMv7</td><td>Built; not run yet</td></tr>
-      <tr><td>Linux ARMv6 (Raspberry Pi Zero and 1)</td><td>Built; runs under emulation, not yet on a real board</td></tr>
-      <tr><td>Windows amd64</td><td>Tested: installer, Task Scheduler, file permissions, update</td></tr>
-      <tr><td>macOS on Apple silicon</td><td>Tested: installer, launchd schedule</td></tr>
-      <tr><td>macOS on Intel</td><td>Built; not run yet</td></tr>
-      <tr><td>FreeBSD amd64, arm64</td><td>Built; not run on FreeBSD yet</td></tr>
-      <tr><td>Windows arm64</td><td>Unit tests run on arm64 machines in CI</td></tr>
-      <tr><td>Docker</td><td>Image tested (amd64); built for amd64, arm64, ARMv7, ARMv6</td></tr>
-    </tbody>
-  </table>
-
-  <h2>Devices that trust your Root CA</h2>
-  <table>
-    <thead><tr><th>Client</th><th>Status</th></tr></thead>
-    <tbody>
-      <tr><td>Chrome / Chromium, Edge, Firefox, Safari engine (WebKit)</td><td>Tested in CI; name constraints enforced</td></tr>
-      <tr><td>Windows, macOS, OpenSSL, NSS, Go, .NET</td><td>Tested in CI; name constraints enforced</td></tr>
-      <tr><td>iPhone and iPad, Android</td><td>Not tested yet: a manual checklist is provided. Many Android apps ignore certificates installed by the user; that is an Android rule.</td></tr>
-    </tbody>
-  </table>
-
-  <p>The complete matrix, with the test behind each line, is in the repository
-  (<code>docs/compatibility/support-matrix.md</code>).</p>
-</main>
-<footer>
-  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
-  no analytics and no third-party resources.
-</footer>
+</div></footer>
 </body>
 </html>

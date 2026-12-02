@@ -6,89 +6,81 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0c0d0b">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%276%27 fill=%27%230c0d0b%27/%3E%3Cpath d=%27M7 6V26H25%27 fill=%27none%27 stroke=%27%236e6d62%27 stroke-width=%272%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27/%3E%3Ccircle cx=%277%27 cy=%276%27 r=%274%27 fill=%27%23e9b54a%27/%3E%3Ccircle cx=%277%27 cy=%2716%27 r=%273%27 fill=%27%230c0d0b%27 stroke=%27%23e9b54a%27 stroke-width=%272%27/%3E%3Ccircle cx=%2725%27 cy=%2726%27 r=%272.6%27 fill=%27%23ebe8dd%27/%3E%3C/svg%3E">
   <title>Security: Local HTTPS</title>
+  <meta name="description" content="What Local HTTPS protects, what it cannot protect, and what to do about the root key.">
   <link rel="stylesheet" href="/assets/style.css">
-  <script src="/assets/theme.js"></script>
 </head>
 <body>
-<header>
-  <a class="brand" href="/">Local HTTPS</a>
-  <nav>
-    <a href="/install/">Install</a>
-    <a href="/docs/">Docs</a>
-    <a href="/security/">Security</a>
-    <a href="/compatibility/">Compatibility</a>
-    <a href="/connect/">Connect a device</a>
-    <button id="theme" class="button" type="button">Light / dark</button>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="/"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M7 6V26H25" fill="none" stroke="#6e6d62" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="7" cy="6" r="4" fill="#e9b54a"/>
+<circle cx="7" cy="16" r="3" fill="#0c0d0b" stroke="#e9b54a" stroke-width="2"/>
+<circle cx="7" cy="26" r="1.8" fill="#6e6d62"/>
+<circle cx="25" cy="26" r="2.6" fill="#ebe8dd"/></svg>Local HTTPS <span class="tag">beta</span></a>
+  <nav aria-label="Main"><a href="/install/">Install</a><a href="/programs/">Programs</a><a href="/docs/">Docs</a><a href="/security/" aria-current="page">Security</a><a href="/compatibility/">Compatibility</a><a href="/connect/">Connect</a></nav>
+</div></header>
+<main class="page"><div class="wrap narrow">
+<p class="eyebrow">Security</p>
+<h1>What it protects, and what it cannot</h1>
+<p class="lead">No independent security audit has been done. The project’s own review is published in the repository.</p>
+
+<h2>The Root CA key is the one to protect</h2>
+<div class="note bad">
+  <p>Anyone who has your Root CA private key can create certificates that your devices trust for <strong>any</strong> website,
+  your bank included. The name restrictions below do not limit the root key itself.</p>
+</div>
+<ul>
+  <li>The key stays on your server, readable only by the administrator, and is never sent to a device or a website.</li>
+  <li>Make an encrypted backup (<code>local-https --backup-root</code>) and keep it off the server.</li>
+  <li>Better: take the root key offline (<code>local-https --offline-root</code>). Everyday renewals keep working; only the yearly intermediate renewal needs the backup.</li>
+  <li>Anyone with administrator access to the server can use any key on it. Software cannot prevent that.</li>
+</ul>
+
+<h2>Certificates are limited to your network</h2>
+<p>New installations issue service certificates from an intermediate CA that may only sign your local names and private network
+addresses (X.509 name constraints). Local HTTPS also checks every name itself before it issues. If the intermediate key leaked, it could
+not create a certificate your devices accept for a public website, on clients that enforce the constraints. Go, OpenSSL, NSS (Firefox),
+Windows, macOS, Chromium and WebKit were tested. Phones are tested by hand with a checklist.</p>
+<p>Some programs cannot read the strict form of these restrictions (Pi-hole’s built-in web server today). For them only, and only after
+you approve it, a separate, narrower intermediate marks the restrictions as non-critical. Clients that understand them still enforce them.
+The catch: a client that does not understand name constraints at all would accept any name from that intermediate if its key were stolen.
+The trade-off is explained before you approve.</p>
+
+<h2>A key per service, short lifetimes</h2>
+<p>Each service gets its own key, readable only by that service, and a new key at every renewal. Certificates last 7 days and renew when
+3 days remain. If a key may have leaked, <code>local-https --recover</code> replaces it and records it, so it can never come back through a
+rollback or a restored backup. If that record is ever damaged, renewals stop (they fail closed) until it is repaired from a copy that is proven
+to be complete.</p>
+
+<h2>Installation and updates</h2>
+<p>Releases are signed with keys the maintainer keeps offline; the build servers never sign. The installers and
+<code>local-https --update</code> verify the signature, size and SHA-256, and refuse older versions. Updates never happen on their own, and a
+pre-release is installed only when you ask for it by name.</p>
+
+<h2>This website</h2>
+<ul>
+  <li>Static pages: no cookies, analytics, accounts or third-party resources.</li>
+  <li><a href="/connect/">Connect a device</a> reads the public certificate from the part of the link after <code>#</code>, which browsers do not send,
+    and sends nothing anywhere. Automated tests record every request in three browser engines to check this.</li>
+  <li>A website can still be compromised and show a wrong fingerprint. Always compare the fingerprint with the one your server prints and with the one
+    your device shows for the certificate it received. Or skip the website and copy <code>rootCA.crt</code> from the server.</li>
+  <li>Local HTTPS works fully without this website.</li>
+</ul>
+
+<h2>Reporting a vulnerability</h2>
+<p>Please report security problems privately, as described in <a href="https://github.com/luizbizzio/lh2/blob/main/SECURITY.md">SECURITY.md</a>, not in public issues.</p>
+</div></main>
+<footer class="site-footer"><div class="wrap">
+  <p>Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
+  no analytics and no third-party resources.</p>
+  <nav aria-label="Project">
+    <a href="https://github.com/luizbizzio/lh2">Source</a>
+    <a href="https://github.com/luizbizzio/lh2/blob/main/SECURITY.md">Report a vulnerability</a>
+    <a href="/brand/">Brand</a>
   </nav>
-</header>
-<main>
-  <h1>Security</h1>
-  <p class="lead">What Local HTTPS protects, what it cannot protect, and what you should
-  do. No independent security audit has been done; the project's own review is
-  published in the repository.</p>
-
-  <h2>The Root CA key is the crown jewel</h2>
-  <div class="card bad">
-    Anyone who has your Root CA private key can create certificates that your devices
-    trust for <strong>any</strong> website, including your bank. The name restrictions
-    described below do not limit the root key itself.
-  </div>
-  <ul>
-    <li>The key stays on your server, readable only by the administrator, and is never
-      sent to a device or a website.</li>
-    <li>Make an encrypted root backup (<code>local-https --backup-root</code>) and keep it
-      off the server.</li>
-    <li>Better: take the root key offline (<code>local-https --offline-root</code>). Everyday
-      renewals keep working; only the yearly intermediate renewal needs the backup.</li>
-    <li>Anyone with administrator access to the server can use any key that is on it.
-      Nothing in software can prevent that.</li>
-  </ul>
-
-  <h2>Certificates are limited to your network</h2>
-  <p>New installations issue service certificates from an intermediate CA that may only
-  sign your local names and private network addresses (X.509 name constraints). Local
-  HTTPS also checks every name itself before issuing. If the intermediate key leaked, it
-  could not create a certificate your devices accept for a public website, on clients that
-  enforce name constraints. Go, OpenSSL, NSS (Firefox), Windows, macOS, Chromium and
-  WebKit were tested. Phones are tested by hand with a checklist.</p>
-  <p>Some services cannot read the strict form of these restrictions (Pi-hole's built-in
-  web server today). For them only, and only after you approve it, a separate, narrower
-  intermediate marks the restrictions as non-critical. Clients that understand them
-  still enforce them; the trade-off is explained before you approve.</p>
-
-  <h2>Keys per service, short lifetimes</h2>
-  <p>Each service gets its own key, readable only by that service, and a new key at every
-  renewal. Certificates last 7 days by default and renew when 3 days remain. If a key may have leaked,
-  <code>local-https --recover</code> replaces it and records it so that it can never come
-  back through a rollback or a restored backup.</p>
-
-  <h2>Installation and updates</h2>
-  <p>Releases are signed with keys the maintainer keeps offline; the build servers never
-  sign. The installers and <code>local-https --update</code> verify the signature,
-  size and SHA-256, and refuse older versions. Updates never happen on their own.</p>
-
-  <h2>This website</h2>
-  <ul>
-    <li>Static pages: no cookies, analytics, accounts or third-party resources.</li>
-    <li><a href="/connect/">Connect a device</a> reads the public certificate from the part
-      of the link after <code>#</code>, which browsers do not send, and sends nothing
-      anywhere. Automated tests record every request in three browser engines to check this.</li>
-    <li>A website could still be compromised and show a wrong fingerprint. Always compare
-      the fingerprint with the one your server prints. Or skip the website and copy
-      <code>rootCA.crt</code> from the server.</li>
-    <li>Local HTTPS works fully without this website.</li>
-  </ul>
-
-  <h2>Reporting a vulnerability</h2>
-  <p>Please report security problems privately, as described in the repository's
-  <a href="https://github.com/luizbizzio/local-https/blob/main/SECURITY.md">SECURITY.md</a>,
-  not in public issues.</p>
-</main>
-<footer>
-  Local HTTPS is open source under the Mozilla Public License 2.0. This site uses no cookies,
-  no analytics and no third-party resources.
-</footer>
+</div></footer>
 </body>
 </html>
