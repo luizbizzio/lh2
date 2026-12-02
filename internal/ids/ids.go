@@ -6,11 +6,13 @@
 
 // Package ids converts Unix user and group IDs without silent wrap-around.
 //
-// uid_t and gid_t are 32-bit unsigned, Go's os.Chown takes an int (32 bits
-// on ARMv6/ARMv7, 64 bits elsewhere), and (uid_t)-1 = 4294967295 means
-// "leave unchanged" to chown. A wrapped or truncated ID would give a file
-// to the wrong owner, so every conversion here is bounded and an ID that
-// cannot be represented exactly is an error.
+// uid_t and gid_t are 32-bit unsigned, while Go's os.Chown takes an int (32
+// bits on ARMv6/ARMv7, 64 bits elsewhere), and (uid_t)-1 means "leave
+// unchanged" to chown. A wrapped or truncated ID would give a file to the
+// wrong owner. IDs from 2^31 up are therefore refused on every platform: an
+// int holds them only on 64-bit builds, many tools treat uid_t as signed,
+// and systemd's documentation advises against using that range. Every
+// conversion here is bounded by math.MaxInt32, so it is exact everywhere.
 package ids
 
 import (
@@ -19,29 +21,27 @@ import (
 	"strconv"
 )
 
-// Max is the largest valid user or group ID (4294967294).
-const Max = math.MaxUint32 - 1
+// Max is the largest user or group ID Local HTTPS accepts (2147483647).
+const Max = math.MaxInt32
 
 // Parse reads a numeric user or group ID, as found in /etc/passwd or in
-// SUDO_UID. It refuses negative, reserved and oversized values, and IDs
-// above 2147483647 on platforms whose int has 32 bits.
+// SUDO_UID. It refuses negative, oversized and non-decimal values.
 func Parse(s string) (int, error) {
 	v, err := strconv.ParseUint(s, 10, 32)
 	if err != nil {
 		return -1, fmt.Errorf("invalid user or group ID %q", s)
 	}
-	return FromUint32(uint32(v))
+	if v > math.MaxInt32 {
+		return -1, fmt.Errorf("user or group ID %d is above %d, which Local HTTPS does not support", v, Max)
+	}
+	return int(v), nil
 }
 
 // FromUint32 converts an ID read from the system (for example a file's
-// owner) to an int, refusing the reserved value and values the platform's
-// int cannot hold.
+// owner) to an int, refusing values above Max.
 func FromUint32(v uint32) (int, error) {
-	if uint64(v) > Max {
-		return -1, fmt.Errorf("user or group ID %d is reserved", v)
-	}
-	if uint64(v) > math.MaxInt {
-		return -1, fmt.Errorf("user or group ID %d does not fit this platform's integers", v)
+	if v > math.MaxInt32 {
+		return -1, fmt.Errorf("user or group ID %d is above %d, which Local HTTPS does not support", v, Max)
 	}
 	return int(v), nil
 }
