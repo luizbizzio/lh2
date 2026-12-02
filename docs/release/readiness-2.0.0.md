@@ -33,9 +33,9 @@ deploy. The original repository has not been changed.
    only the `.pub.pem` files to `internal/release/keys/`, and run
    `go run ./tools/releasesign embed`. CI then checks the installers carry
    them.
-2. **`lh-verify-v1`** (pins committed and checked in CI on 2026-12-02).
-   Publish the `lh-verify-v1` release ([lh-verify.md](lh-verify.md)). Hosts
-   without OpenSSL depend on it.
+2. **`lh-verify-v1`** (done 2026-12-02: published on lh2 and verified,
+   [lh-verify.md](lh-verify.md)). Publish the same files in the original
+   repository at the final integration.
 3. **Phones.** Run [device-checklist.md](../compatibility/device-checklist.md)
    on an iPhone or iPad and an Android phone: name constraints with
    `local-https --selftest-server`, and the `/connect` flow. Record the results

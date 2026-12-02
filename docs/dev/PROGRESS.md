@@ -95,7 +95,8 @@ both criticality variants.
 - [x] Budgets: 12 MiB per binary (CI), peak RSS under 50 MB, linux/armv6 under QEMU
 - [x] Support matrix (`docs/compatibility/support-matrix.md`)
 - [x] Maintainer: release keys generated offline on 2026-12-02 (primary `47d699dbd433a704`, backup `c5cb32e00128b9a6`); public keys committed and embedded in the installers
-- [ ] Maintainer: publish `lh-verify-v1`; first signed release (each needs approval)
+- [x] Maintainer: `lh-verify-v1` published on lh2 (2026-12-02)
+- [ ] Maintainer: first signed release (needs approval)
 - [ ] FreeBSD CI runner (cron.d and paths are implemented but not run in CI)
 
 ## Phase 4 checklist
@@ -136,7 +137,8 @@ both criticality variants.
 - [x] Install recommends an offline Root CA and offers the guided procedure (default no)
 - [x] CodeQL alerts #1-#6 fixed with regression tests (see self-review-2.0.md); whole suite also runs as 32-bit in CI
 - [x] CI: Windows and macOS installer fixtures repaired (empty pin blocks are valid; platform-independent check); Linux browser job: the 25-minute stall was the silent `playwright install --with-deps` (apt); now split, bounded (apt network and lock timeouts, per-command limits as root) and logged with timings
-- [ ] lh-verify-v1 published (maintainer, with approval)
+- [x] lh-verify-v1 published on lh2 (2026-12-02, maintainer approval): helpers build run 46792254867 with attestations at `715fc3d`; byte-identical to a local rebuild; pins and attestations verified (negative control fails); release re-downloaded and verified ([lh-verify.md](../release/lh-verify.md))
+- 2026-12-02 evidence: CodeQL 0 open alerts (#1-#7 fixed); CI 46790082553 (17 jobs) and integration 46790082628 (21 jobs) green at `715fc3d`; Linux browsers 66 s in the Playwright image, Technitium installer 5 s
 
 ## Decisions log (beyond the ADRs)
 
