@@ -9,11 +9,13 @@ package cli
 import (
 	"context"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/luizbizzio/local-https/internal/ca"
 	"github.com/luizbizzio/local-https/internal/config"
@@ -368,14 +370,17 @@ func (a *App) removeSnapshotKeyCopies(spki string) (int, error) {
 	return n, errors.Join(errs...)
 }
 
-// colonHex formats a hex fingerprint as AA:BB:...
+// colonHex formats a hex fingerprint as AA:BB:... A value that is not
+// hexadecimal is shown as it is, never altered (R53-01: digits used to be
+// turned into control characters).
 func colonHex(h string) string {
-	out := make([]byte, 0, len(h)*3/2)
-	for i := 0; i+1 < len(h); i += 2 {
-		if i > 0 {
-			out = append(out, ':')
-		}
-		out = append(out, h[i]&^0x20, h[i+1]&^0x20)
+	b, err := hex.DecodeString(h)
+	if err != nil || len(b) == 0 {
+		return h
 	}
-	return string(out)
+	parts := make([]string, len(b))
+	for i, v := range b {
+		parts[i] = fmt.Sprintf("%02X", v)
+	}
+	return strings.Join(parts, ":")
 }

@@ -166,3 +166,23 @@ func TestStateJSONStrict(t *testing.T) {
 		t.Error("null certificate entries must be rejected")
 	}
 }
+
+// R18-04, R81-01: malformed ledger heads and journal entries are parse
+// errors.
+func TestParseRejectsMalformedHeadsAndJournal(t *testing.T) {
+	for _, doc := range []string{
+		`{"schema":1,"ledger_head":{"count":-1,"hash":""}}`,
+		`{"schema":1,"ledger_head":{"count":0,"hash":"abc"}}`,
+		`{"schema":1,"ledger_head":{"count":2,"hash":""}}`,
+		`{"schema":1,"journal":{"web":{"phase":"bogus","candidate":{"serial":"01"}}}}`,
+		`{"schema":1,"journal":{"web":{"phase":"staged"}}}`,
+		`{"schema":1,"journal":{"web":null}}`,
+	} {
+		if _, err := Parse([]byte(doc)); err == nil {
+			t.Errorf("Parse(%s) must fail", doc)
+		}
+	}
+	if _, err := Parse([]byte(`{"schema":1,"journal":{"web":{"phase":"staged","candidate":{"serial":"01"}}}}`)); err != nil {
+		t.Fatalf("a valid staged entry: %v", err)
+	}
+}

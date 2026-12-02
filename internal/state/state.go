@@ -205,6 +205,21 @@ func Parse(data []byte) (*State, error) {
 			return nil, fmt.Errorf("parse state: certificate %q is null", id)
 		}
 	}
+	// Malformed values are reported here, not as a crash or a silently
+	// skipped renewal later (R18-04, R81-01).
+	if h := s.LedgerHead; h != nil && (h.Count < 0 || (h.Count == 0) != (h.Hash == "")) {
+		return nil, fmt.Errorf("parse state: malformed ledger_head (count %d)", h.Count)
+	}
+	for id, txn := range s.Journal {
+		if txn == nil || txn.Candidate == nil {
+			return nil, fmt.Errorf("parse state: journal entry %q has no candidate", id)
+		}
+		switch txn.Phase {
+		case PhaseStaged, PhaseInstalling, PhaseApplying:
+		default:
+			return nil, fmt.Errorf("parse state: journal entry %q has an unknown phase %q", id, txn.Phase)
+		}
+	}
 	return &s, nil
 }
 

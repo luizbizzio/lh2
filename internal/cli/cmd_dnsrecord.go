@@ -87,10 +87,18 @@ func (a *App) cmdDNSRecord(o *opts) int {
 func (a *App) recordAddress(flag string, trusted []string) (netip.Addr, error) {
 	if flag != "" {
 		ip, err := netip.ParseAddr(flag)
+		if err == nil {
+			ip = ip.Unmap() // ::ffff:0.0.0.0 is 0.0.0.0 (R91-01)
+		}
 		if err != nil || ip.Zone() != "" || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
 			return netip.Addr{}, errors.New("--ip must be a unicast address of this host on your network")
 		}
-		return ip.Unmap(), nil
+		if !ip.Is4() {
+			// The record could be added, but not verified: the check
+			// queries A records only (R11-01).
+			return netip.Addr{}, errors.New("--ip must be an IPv4 address (IPv6 records are not supported yet)")
+		}
+		return ip, nil
 	}
 	addrs, err := a.addresses()
 	if err != nil {

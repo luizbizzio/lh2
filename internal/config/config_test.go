@@ -220,3 +220,17 @@ func TestRestartWindow(t *testing.T) {
 		t.Fatal("invalid window must fail validation")
 	}
 }
+
+// R87-01: port 0 is refused for literal IPv4/IPv6 addresses and names alike.
+func TestHealthAddressPorts(t *testing.T) {
+	for _, bad := range []string{"127.0.0.1:0", "[::1]:0", "web.lan:0", "127.0.0.1:65536", "web.lan:", "127.0.0.1"} {
+		if _, _, err := splitHostPort(bad); err == nil {
+			t.Errorf("%s must be refused", bad)
+		}
+	}
+	for _, good := range []string{"127.0.0.1:1", "[::1]:443", "web.lan:65535"} {
+		if _, _, err := splitHostPort(good); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+}

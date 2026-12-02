@@ -341,6 +341,17 @@ func TestInterruptedRestoreIsRolledBack(t *testing.T) {
 	if err := keystore.WriteFileAtomic(backup.JournalPath(h.paths), []byte(j), opts.PrivateSpec); err != nil {
 		t.Fatal(err)
 	}
+	// R17-04: a dry run reports the interrupted restore and changes nothing.
+	journal := mustReadT(t, backup.JournalPath(h.paths))
+	if code, _, errOut := h.run("--restore", filepath.Join(h.root, "x.age"), "--dry-run"); code == ExitOK || !strings.Contains(errOut, "interrupted") {
+		t.Fatalf("restore --dry-run with a pending journal: %d %s", code, errOut)
+	}
+	if string(mustReadT(t, h.paths.ConfigFile)) != `{"broken":true}` || string(mustReadT(t, backup.JournalPath(h.paths))) != string(journal) {
+		t.Fatal("a dry run changed files or the journal")
+	}
+	if _, err := os.Stat(newFile); err != nil {
+		t.Fatal("a dry run removed a file")
+	}
 	rolled, err := backup.RecoverInterrupted(h.paths, opts)
 	if err != nil || !rolled {
 		t.Fatalf("recover: %v %v", rolled, err)
@@ -444,6 +455,19 @@ func TestDoctor(t *testing.T) {
 		if strings.Contains(rep, leak) {
 			t.Fatalf("--report leaks %q:\n%s", leak, rep)
 		}
+	}
+	// R33-01: the same with --json; plain --json keeps the real values.
+	_, repJSON, _ := h.run("--doctor", "--report", "--json")
+	for _, leak := range []string{"home.lan", "192.168.1.10", "pihole"} {
+		if strings.Contains(repJSON, leak) {
+			t.Fatalf("--report --json leaks %q:\n%s", leak, repJSON)
+		}
+	}
+	if !strings.Contains(repJSON, `"masked": true`) {
+		t.Fatalf("--report --json must say it is masked:\n%s", repJSON)
+	}
+	if _, plain, _ := h.run("--doctor", "--json"); !strings.Contains(plain, "home.lan") {
+		t.Fatal("plain --json must keep the real names")
 	}
 	// A missing output and a damaged ledger are problems.
 	if err := os.Remove(filepath.Join(h.root, "svc", "tls.pem")); err != nil {

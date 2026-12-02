@@ -31,14 +31,20 @@ import (
 )
 
 // ensureScheduler installs the renewal schedule for installations that own
-// it (never for a kept v1 schedule).
-func (a *App) ensureScheduler(cfg *config.Config) {
-	if cfg.Scheduler.Origin == "v1" {
-		return
-	}
+// it. A kept v1 schedule is left as it is, but only if it is really there:
+// a configuration restored on a replacement host says "v1" although that
+// host has no schedule (R63-01). It reports false, after saying so loudly,
+// when no schedule could be set up (R10-03).
+func (a *App) ensureScheduler(cfg *config.Config) bool {
 	if a.Container {
 		a.ui.Info("Container mode: the image's \"run\" loop renews certificates (no host schedule is installed).")
-		return
+		return true
+	}
+	if cfg.Scheduler.Origin == "v1" {
+		if a.hostScheduler().Detect(context.Background()) != "" {
+			return true
+		}
+		a.ui.Info("The 1.x renewal schedule is not on this host; installing Local HTTPS's own (same 40-day certificates).")
 	}
 	var method string
 	var err error
@@ -49,8 +55,9 @@ func (a *App) ensureScheduler(cfg *config.Config) {
 		method, err = a.hostScheduler().Install(context.Background())
 	}
 	if err != nil {
-		a.ui.Warn("Renewal schedule not installed: %v", err)
-		return
+		a.ui.Error("Automatic renewal is NOT set up: %v", err)
+		a.ui.Error("Certificates expire unless \"local-https --renew\" runs regularly. Fix the cause and run \"local-https --install\" again (it repairs the schedule), or schedule --renew yourself.")
+		return false
 	}
 	if cfg.Scheduler.Method != method || cfg.Scheduler.Origin != "local-https" {
 		cfg.Scheduler = config.Scheduler{Method: method, Origin: "local-https"}
@@ -59,6 +66,7 @@ func (a *App) ensureScheduler(cfg *config.Config) {
 		}
 	}
 	a.ui.OK("Automatic renewal enabled (%s, twice daily; disruptive restarts only in %s).", method, firstNonEmpty(cfg.Policy.RestartWindow, "any window"))
+	return true
 }
 
 func hasService(cfg *config.Config, k config.Kind) bool {

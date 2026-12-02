@@ -10,6 +10,8 @@ sudo local-https --dns-record                    # this host's name -> its priva
 sudo local-https --dns-record --name nas.home.arpa --ip 192.168.1.20
 ```
 
+`--ip` takes an IPv4 address: an IPv6 record could be added but not
+verified yet (the check asks for A records only), so it is refused.
 Without `--ip`, the address is this host's private IPv4 address on a real
 interface (Docker, VM and other bridges are skipped), preferring the trusted
 prefixes. If there are several, it lists them and asks for `--ip`.

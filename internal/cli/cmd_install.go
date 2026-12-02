@@ -45,6 +45,11 @@ func (a *App) cmdInstall(o *opts) int {
 		}
 		fallthrough
 	case installV2:
+		if in.err != nil {
+			a.ui.Error("Local HTTPS is installed, but its configuration cannot be used: %v", in.err)
+			a.ui.Error("Nothing was changed (the Root CA and keys are kept). Run local-https --doctor, or restore the configuration from a backup.")
+			return ExitError
+		}
 		// v1 prints this and exits 0 (local-https.sh:2472-2490). The
 		// schedule is repaired if it is missing (for example after an
 		// uninstall that kept the keys).
@@ -53,7 +58,9 @@ func (a *App) cmdInstall(o *opts) int {
 		a.ui.KV("Config", a.Paths.ConfigFile)
 		if !o.has("--dry-run") {
 			if cfg, err := config.Load(a.Paths.ConfigFile); err == nil && cfg.Scheduler.Origin != "v1" {
-				a.ensureScheduler(cfg)
+				if !a.ensureScheduler(cfg) {
+					return ExitError
+				}
 			}
 		}
 		a.ui.Println("\nUse:\n  local-https --renew\n  local-https --status\n  local-https --configure\n  local-https --add-cert <id> ...")
@@ -167,12 +174,16 @@ func (a *App) cmdInstall(o *opts) int {
 	a.ui.Println("")
 	a.ui.Info("Next: add a certificate for a service, for example:")
 	a.ui.Println("  local-https --add-cert web --out bundle:/etc/myservice/tls.pem --owner root --mode 0640")
-	a.ensureScheduler(cfg)
+	scheduled := a.ensureScheduler(cfg)
 	if code := a.configureIntegrations(context.Background(), cfg, o); code != ExitOK {
 		return code
 	}
 	a.offerRootBackup(cfg)
 	a.recommendOfflineRoot()
+	if !scheduled {
+		a.ui.Error("Installed, but without automatic renewal (see above).")
+		return ExitError
+	}
 	a.ui.OK("Done.")
 	return ExitOK
 }

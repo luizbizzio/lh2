@@ -538,6 +538,9 @@ func (cfg *Config) validateCertificates() []error {
 func splitHostPort(s string) (string, int, error) {
 	ap, err := netip.ParseAddrPort(s)
 	if err == nil {
+		if ap.Port() == 0 {
+			return "", 0, fmt.Errorf("%q has an invalid port", s)
+		}
 		return ap.Addr().String(), int(ap.Port()), nil
 	}
 	i := strings.LastIndexByte(s, ':')

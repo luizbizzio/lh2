@@ -355,7 +355,11 @@ func (a *App) cmdList(*opts) int {
 		a.ui.Error("%v", firstErr(in.err, errNotInstalled))
 		return ExitError
 	}
-	st, _ := state.LoadOrNew(a.Paths.StateFile, a.Now())
+	st, err := state.LoadOrNew(a.Paths.StateFile, a.Now())
+	if err != nil {
+		a.ui.Error("state %s: %v (see --doctor)", a.Paths.StateFile, err)
+		return ExitError
+	}
 	type row struct {
 		ID         string              `json:"id"`
 		Kind       string              `json:"kind"`

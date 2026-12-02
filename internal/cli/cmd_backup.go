@@ -425,9 +425,12 @@ func (a *App) cmdRestore(o *opts) int {
 		a.ui.Info("Run local-https --renew to deploy the restored certificates.")
 		return ExitOK
 	}
-	a.ensureScheduler(cfg)
+	scheduled := a.ensureScheduler(cfg)
 	a.ui.Step("Deploying the restored certificates")
-	return a.renew(cfg, nil, false, false)
+	if code := a.renew(cfg, nil, false, false); code != ExitOK || !scheduled {
+		return ExitError
+	}
+	return ExitOK
 }
 
 func (a *App) restoreApplyOptions() backup.ApplyOptions {
@@ -450,7 +453,14 @@ func (a *App) restoreApplyOptions() backup.ApplyOptions {
 }
 
 func (a *App) restoreLocked(o *opts) (*config.Config, int) {
-	if rolled, err := backup.RecoverInterrupted(a.Paths, a.restoreApplyOptions()); err != nil {
+	if o.has("--dry-run") {
+		// A dry run changes nothing, not even an interrupted restore's
+		// recovery: it reports it instead (R17-04).
+		if _, err := os.Lstat(backup.JournalPath(a.Paths)); err == nil {
+			a.ui.Error("An earlier restore was interrupted (%s). Run the restore without --dry-run to roll it back first. Nothing was changed.", backup.JournalPath(a.Paths))
+			return nil, ExitError
+		}
+	} else if rolled, err := backup.RecoverInterrupted(a.Paths, a.restoreApplyOptions()); err != nil {
 		a.ui.Error("An interrupted restore could not be rolled back: %v", err)
 		return nil, ExitError
 	} else if rolled {
@@ -469,7 +479,9 @@ func (a *App) restoreLocked(o *opts) (*config.Config, int) {
 		return nil, ExitError
 	}
 	if f := o.value("--ledger"); f != "" {
-		imported, err := ledger.Load(f)
+		// An explicitly named ledger must exist: a typo or an unplugged
+		// disk must not turn into "0 records imported" (R60-01).
+		imported, err := ledger.LoadExisting(f)
 		if err != nil {
 			a.ui.Error("--ledger %s: %v", f, err)
 			return nil, ExitError

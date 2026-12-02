@@ -189,3 +189,37 @@ func TestTruncationDetected(t *testing.T) {
 		t.Fatal("a rewritten newest entry must not match the recorded head")
 	}
 }
+
+// R18-04, Review 132: malformed heads are errors, never a panic or an
+// empty anchor; R60-01: an explicitly named ledger file must exist.
+func TestMalformedHeadsAndMissingFile(t *testing.T) {
+	l := New()
+	if err := l.Append(Record{Kind: KindLeafKey, SPKISHA256: h('a'), Reason: "test"}, at); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Head{{Count: -1, Hash: h('c')}, {Count: -5}, {Count: 0, Hash: h('c')}, {Count: 1}, {Count: 1, Hash: "xyz"}} {
+		if err := l.CheckHead(bad); !errors.Is(err, ErrTampered) {
+			t.Errorf("CheckHead(%+v) = %v, want ErrTampered", bad, err)
+		}
+	}
+	if err := l.CheckHead(Head{}); err != nil {
+		t.Fatal("the empty head is valid")
+	}
+	if err := l.CheckHead(l.Head()); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	s := Store{Path: filepath.Join(dir, "l.json"), AnchorPath: filepath.Join(dir, "a.json"), Spec: spec(), AnchorSpec: spec()}
+	if err := os.WriteFile(s.AnchorPath, []byte(`{"count":0,"hash":"`+h('d')+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Anchor(); !errors.Is(err, ErrTampered) {
+		t.Fatalf("a zero-count anchor with a hash must be refused: %v", err)
+	}
+	if _, err := LoadExisting(filepath.Join(dir, "missing.json")); err == nil {
+		t.Fatal("a missing explicit ledger must be an error")
+	}
+	if l2, err := Load(filepath.Join(dir, "missing.json")); err != nil || len(l2.Entries) != 0 {
+		t.Fatal("the host's own missing ledger is still an empty one")
+	}
+}

@@ -10,8 +10,10 @@ package cli
 // refer to docs/security/review-2.0-triage.md).
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +23,7 @@ import (
 
 	"github.com/luizbizzio/local-https/internal/config"
 	"github.com/luizbizzio/local-https/internal/formats"
+	"github.com/luizbizzio/local-https/internal/ledger"
 	"github.com/luizbizzio/local-https/internal/lock"
 	"github.com/luizbizzio/local-https/internal/platform"
 	"github.com/luizbizzio/local-https/internal/scheduler"
@@ -251,5 +254,180 @@ func TestUninstallSafety(t *testing.T) {
 	}
 	if code, _, _ := h.run("--install", "--dry-run"); code != ExitOK {
 		t.Fatal("--install --dry-run must stay available")
+	}
+}
+
+// R18-03, R9-02, R60-01: a damaged ledger stops renewals (fail closed);
+// --repair-ledger accepts only a copy that holds every recorded record;
+// an explicitly named ledger that is missing is an error.
+func TestLedgerFailClosedAndRepair(t *testing.T) {
+	h := newHarness(t).withFakeScheduler()
+	if code, _, _ := h.run("--install", "--domain", "home.lan"); code != ExitOK {
+		t.Fatal("install")
+	}
+	a := h.app(new(bytes.Buffer), new(bytes.Buffer))
+	store := a.ledgerStore()
+	empty := filepath.Join(h.root, "empty-ledger.json")
+	if err := ledger.New().Save(empty, a.PrivateSpec); err != nil {
+		t.Fatal(err)
+	}
+	l := ledger.New()
+	if err := l.Append(ledger.Record{Kind: ledger.KindLeafKey, SPKISHA256: strings.Repeat("a", 64), Reason: "test"}, h.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(l); err != nil {
+		t.Fatal(err)
+	}
+	good := filepath.Join(h.root, "good-ledger.json")
+	if err := os.WriteFile(good, mustReadT(t, h.paths.LedgerFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, o, e := h.run("--renew"); code != ExitOK {
+		t.Fatalf("renew with an intact ledger: %s %s", o, e)
+	}
+	// Damage the ledger.
+	if err := os.WriteFile(h.paths.LedgerFile, []byte("{garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := h.run("--renew"); code == ExitOK || !strings.Contains(errOut, "nothing is issued or deployed") {
+		t.Fatalf("a damaged ledger must stop the renewal: %d %s", code, errOut)
+	}
+	if code, _, _ := h.run("--renew", "--dry-run"); code != ExitOK {
+		t.Fatal("a dry run stays available for diagnosis")
+	}
+	if code, _, _ := h.run("--repair-ledger", filepath.Join(h.root, "missing.json")); code == ExitOK {
+		t.Fatal("a missing copy must be refused")
+	}
+	if code, _, errOut := h.run("--repair-ledger", empty); code == ExitOK || !strings.Contains(errOut, "older than") {
+		t.Fatalf("a copy without the recorded record must be refused: %d %s", code, errOut)
+	}
+	if code, o, e := h.run("--repair-ledger", good); code != ExitOK {
+		t.Fatalf("repair from a complete copy: %s %s", o, e)
+	}
+	if damaged, _ := filepath.Glob(h.paths.LedgerFile + ".damaged-*"); len(damaged) != 1 {
+		t.Fatal("the damaged ledger must be kept for investigation")
+	}
+	if code, o, e := h.run("--renew"); code != ExitOK {
+		t.Fatalf("renew after the repair: %s %s", o, e)
+	}
+	// R60-01: --restore --ledger with a missing file stops before anything.
+	if code, _, errOut := h.run("--restore", filepath.Join(h.root, "x.age"), "--ledger", filepath.Join(h.root, "typo.json"), "--yes"); code == ExitOK || !strings.Contains(errOut, "typo.json") {
+		t.Fatalf("a missing --ledger file must be an error: %d %s", code, errOut)
+	}
+}
+
+// R105-01, Review 114: end of input, a read error or five invalid answers
+// never confirm; an empty line takes the default; y/n are explicit.
+func TestConfirmFailsClosed(t *testing.T) {
+	ask := func(input string, def bool) bool {
+		u := &ui{out: new(bytes.Buffer), err: new(bytes.Buffer), in: bufio.NewReader(strings.NewReader(input)), interactive: true}
+		return u.Confirm("Restore?", def)
+	}
+	for input, want := range map[string]bool{
+		"":                    false, // EOF
+		"maybe\nx\n?\n.\n-\n": false, // five invalid answers
+		"y\n":                 true,
+		"no\n":                false,
+		"\n":                  true, // explicit empty line: the default
+	} {
+		if got := ask(input, true); got != want {
+			t.Errorf("Confirm(%q, default yes) = %v, want %v", input, got, want)
+		}
+	}
+	if ask("\n", false) {
+		t.Error("an empty line with default no must be no")
+	}
+}
+
+// R53-01: digits are kept, letters upper-cased; invalid input is not altered.
+func TestColonHex(t *testing.T) {
+	if got := colonHex("0123456789abcdef"); got != "01:23:45:67:89:AB:CD:EF" {
+		t.Fatalf("colonHex = %q", got)
+	}
+	if got := colonHex("not hex"); got != "not hex" {
+		t.Fatalf("invalid input must be shown as it is: %q", got)
+	}
+}
+
+// R28-01, R15-01, R35-01: corrupt state or configuration is reported, not
+// a panic or "Already installed"; --renew --domain with an unknown --only
+// changes nothing.
+func TestCorruptFilesAndInvalidRequests(t *testing.T) {
+	h := newHarness(t)
+	installedWithCert(t, h)
+	cfgBefore := mustReadT(t, h.paths.ConfigFile)
+	if code, _, errOut := h.run("--renew", "--domain", "other.lan", "--only", "nope"); code == ExitOK || !strings.Contains(errOut, "nope") {
+		t.Fatalf("unknown --only: %d %s", code, errOut)
+	}
+	if !bytes.Equal(cfgBefore, mustReadT(t, h.paths.ConfigFile)) {
+		t.Fatal("an invalid request changed the configuration")
+	}
+	if err := os.WriteFile(h.paths.StateFile, []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := h.run("--list"); code != ExitError || !strings.Contains(errOut, "state") {
+		t.Fatalf("--list with corrupt state: %d %s", code, errOut)
+	}
+	if err := os.WriteFile(h.paths.ConfigFile, []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, _ := h.run("--install"); code == ExitOK || strings.Contains(out, "Already installed") {
+		t.Fatalf("--install with a corrupt configuration must not report success: %d %s", code, out)
+	}
+}
+
+// R11-01, R91-01: --dns-record --ip takes IPv4 only (IPv6 records cannot be
+// verified yet) and normalizes before checking (::ffff:0.0.0.0).
+func TestDNSRecordAddressRules(t *testing.T) {
+	h := newHarness(t)
+	a := h.app(new(bytes.Buffer), new(bytes.Buffer))
+	for _, bad := range []string{"::ffff:0.0.0.0", "::ffff:127.0.0.1", "fd00::5", "2001:db8::1"} {
+		if _, err := a.recordAddress(bad, nil); err == nil {
+			t.Errorf("--ip %s must be refused", bad)
+		}
+	}
+	if ip, err := a.recordAddress("::ffff:192.168.1.20", nil); err != nil || ip.String() != "192.168.1.20" {
+		t.Fatalf("an IPv4-mapped address is its IPv4 address: %v %v", ip, err)
+	}
+}
+
+// fakeHostScheduler reports a fixed Detect result and counts Install.
+type fakeHostScheduler struct {
+	detected string
+	installs int
+}
+
+func (f *fakeHostScheduler) Install(context.Context) (string, error) {
+	f.installs++
+	return "systemd", nil
+}
+func (f *fakeHostScheduler) Remove(context.Context) error  { return nil }
+func (f *fakeHostScheduler) Detect(context.Context) string { return f.detected }
+
+// R63-01, R10-03: a v1 schedule that is really there is kept; a
+// configuration saying "v1" on a host without one gets a schedule; a
+// failed installation is reported as a failure of --install.
+func TestSchedulerRepairAndFailure(t *testing.T) {
+	h := newHarness(t)
+	fs := &fakeHostScheduler{detected: "systemd"}
+	h.hsched = func() scheduler.Installer { return fs }
+	h.sched = nil
+	a := h.app(new(bytes.Buffer), new(bytes.Buffer))
+	a.setupUI(nil)
+	cfg := &config.Config{Scheduler: config.Scheduler{Method: "systemd", Origin: "v1"}}
+	if !a.ensureScheduler(cfg) || fs.installs != 0 || cfg.Scheduler.Origin != "v1" {
+		t.Fatal("an existing v1 schedule must be kept")
+	}
+	fs.detected = ""
+	if err := os.MkdirAll(filepath.Dir(h.paths.ConfigFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !a.ensureScheduler(cfg) || fs.installs != 1 || cfg.Scheduler.Origin != "local-https" {
+		t.Fatalf("a missing v1 schedule must be replaced: installs=%d origin=%s", fs.installs, cfg.Scheduler.Origin)
+	}
+	h2 := newHarness(t)
+	h2.sched = func(context.Context) (string, error) { return "", errors.New("no systemd and no cron") }
+	if code, _, errOut := h2.run("--install", "--domain", "home.lan"); code == ExitOK || !strings.Contains(errOut, "NOT set up") {
+		t.Fatalf("--install without a schedule must fail visibly: %d %s", code, errOut)
 	}
 }

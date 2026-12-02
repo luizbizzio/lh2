@@ -77,6 +77,11 @@ func (a *App) cmdRenew(o *opts) int {
 		return ExitError
 	}
 	cfg := in.cfg
+	// Validate the whole request before anything is saved (R35-01).
+	if id := o.value("--only"); id != "" && cfg.Find(id) == nil {
+		a.ui.Error("no certificate with id %q", id)
+		return ExitError
+	}
 	if v := o.value("--domain"); v != "" {
 		domain, _, err := a.resolveDomain(ctx, o, "")
 		if err != nil {
@@ -180,7 +185,15 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 	}
 	led, lerr := a.loadLedger(st)
 	if lerr != nil {
-		a.ui.Warn("%v. Old keys and certificates will not be reused or restored until this is resolved (see --doctor).", lerr)
+		// Fail closed (R9-02): without an intact ledger it is unknown which
+		// keys and CAs are recorded as compromised, so nothing is signed or
+		// deployed. A dry run still shows what would happen.
+		if !dry {
+			a.ui.Error("%v.", lerr)
+			a.ui.Error("The compromise ledger cannot be verified, so nothing is issued or deployed. Repair it: local-https --repair-ledger FILE (see --doctor). Certificates already deployed keep working until they expire.")
+			return ExitError
+		}
+		a.ui.Warn("%v. Renewals are refused until the ledger is repaired (local-https --repair-ledger FILE).", lerr)
 	}
 	// Never sign with a CA recorded as compromised (checked before the
 	// root may sign a new intermediate below).

@@ -62,7 +62,9 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	return &harness{t: t, root: t.TempDir(), now: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC), priv: true,
-		env: map[string]string{"LOCAL_HTTPS_NONINTERACTIVE": "1"}, runner: &noTools{}}
+		env: map[string]string{"LOCAL_HTTPS_NONINTERACTIVE": "1"}, runner: &noTools{},
+		// A schedule is always "installed" unless a test replaces this.
+		sched: func(context.Context) (string, error) { return "systemd", nil }}
 }
 
 func (h *harness) app(stdout, stderr *bytes.Buffer) *App {

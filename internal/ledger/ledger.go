@@ -151,6 +151,16 @@ func Load(path string) (*Ledger, error) {
 	return Parse(b)
 }
 
+// LoadExisting reads a ledger that must exist: an explicitly named file
+// that is missing is an error, never an empty ledger (R60-01).
+func LoadExisting(path string) (*Ledger, error) {
+	b, err := keystore.ReadFileSafe(path, MaxSize)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(b)
+}
+
 // Save writes the ledger atomically after verifying it.
 func (l *Ledger) Save(path string, spec keystore.FileSpec) error {
 	if err := l.Verify(); err != nil {
@@ -276,6 +286,9 @@ func (l *Ledger) Head() Head {
 
 // CheckHead verifies that the ledger still contains the entry h points to.
 func (l *Ledger) CheckHead(h Head) error {
+	if err := h.valid(); err != nil {
+		return err
+	}
 	if h.Count == 0 {
 		return nil
 	}
@@ -296,6 +309,18 @@ type Store struct {
 	AnchorSpec keystore.FileSpec
 }
 
+// valid rejects a malformed head: a negative count, a count of zero with
+// a hash, or a positive count without a SHA-256 hash (R18-04).
+func (h Head) valid() error {
+	if h.Count < 0 || (h.Count == 0 && h.Hash != "") || (h.Count > 0 && !isHex64(h.Hash)) {
+		return fmt.Errorf("%w: malformed ledger head (count %d)", ErrTampered, h.Count)
+	}
+	return nil
+}
+
+// Anchor returns the head recorded in the anchor file (zero if absent).
+func (s Store) Anchor() (Head, error) { return s.readAnchor() }
+
 func (s Store) readAnchor() (Head, error) {
 	b, err := keystore.ReadFileSafe(s.AnchorPath, 4096)
 	if errors.Is(err, os.ErrNotExist) {
@@ -305,7 +330,7 @@ func (s Store) readAnchor() (Head, error) {
 		return Head{}, fmt.Errorf("%w: anchor: %v", ErrTampered, err)
 	}
 	var h Head
-	if err := json.Unmarshal(b, &h); err != nil || h.Count < 0 || (h.Count > 0 && !isHex64(h.Hash)) {
+	if err := json.Unmarshal(b, &h); err != nil || h.valid() != nil {
 		return Head{}, fmt.Errorf("%w: anchor file is malformed", ErrTampered)
 	}
 	return h, nil

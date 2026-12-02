@@ -173,12 +173,14 @@ func (u *ui) Confirm(question string, def bool) bool {
 			return true
 		case ans == "n" || ans == "no":
 			return false
-		case ans == "" && (err == nil || line != ""):
-			return def
 		case err != nil:
+			// End of input or a read error is never consent (R105-01).
+			return false
+		case ans == "":
 			return def
 		}
 		u.Warn("Invalid input. Type y or n.")
 	}
-	return def
+	// Five invalid answers cancel; they never select the default.
+	return false
 }

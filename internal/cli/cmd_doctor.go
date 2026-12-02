@@ -90,7 +90,17 @@ func (a *App) cmdDoctor(o *opts) int {
 		}
 	}
 	if a.ui.json {
-		_ = a.ui.JSON(map[string]any{"version": buildinfo.Version, "findings": d.findings, "problems": fails, "warnings": warns})
+		// --report masks names in JSON too (R33-01): a copy is masked, so
+		// plain --json still shows the real values.
+		findings := d.findings
+		if o.has("--report") {
+			mask := d.masker(true)
+			findings = make([]finding, len(d.findings))
+			for i, f := range d.findings {
+				findings[i] = finding{Check: mask(f.Check), Severity: f.Severity, Message: mask(f.Message), Fix: mask(f.Fix)}
+			}
+		}
+		_ = a.ui.JSON(map[string]any{"version": buildinfo.Version, "findings": findings, "problems": fails, "warnings": warns, "masked": o.has("--report")})
 	} else {
 		report := o.has("--report")
 		mask := d.masker(report)
@@ -198,7 +208,7 @@ func (d *doctor) run(ctx context.Context) {
 	switch {
 	case lerr != nil && priv:
 		d.add("Compromise ledger", sevFail, lerr.Error()+"; old keys are not reused and restores are refused until it is repaired",
-			"restore "+a.Paths.LedgerFile+" and "+a.Paths.LedgerAnchor+" from the newest backup, or import the newest copy with --restore --ledger FILE")
+			"repair it from the newest backup or ledger copy: local-https --repair-ledger FILE (renewals stop until then; see docs/security/ledger-repair.md)")
 	case lerr != nil:
 		d.add("Compromise ledger", sevInfo, "not readable without root", "")
 	default:

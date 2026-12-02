@@ -129,7 +129,7 @@ ADR 0012).
   - a hash-chained, append-only compromise ledger records key SPKI hashes, certificate serials and root fingerprints;
   - rollback snapshots, backup restores and `--online-root` all check the merged ledger (host ∪ backup) and **refuse ledger-listed material unconditionally, with no flag or confirmation override**;
   - snapshots holding a compromised key are deleted during `--recover`;
-  - a tampered ledger (broken chain) fails closed.
+  - a tampered ledger (broken chain, or older than a recorded head) fails closed: nothing is issued, deployed, rolled back or restored until `--repair-ledger` imports a copy proven to contain every recorded head ([ledger-repair.md](ledger-repair.md)).
 - **Residual:** if both the host and the ledger are lost and an old backup predates the compromise record, the software cannot know that material is compromised. Restore then shows fingerprints and dates and requires explicit confirmation, and the documentation tells users to run `--recover --all` after any suspected compromise.
 
 ### 3.10 Clock manipulation or skew
