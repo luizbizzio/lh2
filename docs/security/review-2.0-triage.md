@@ -154,6 +154,37 @@ only a copy at least as new as the recorded heads. The limit stays that a
 record written by a run that stopped before it updated the anchor and the
 state is not protected (the damaged file is kept for investigation).
 
+### Do the regression tests fail without their fix?
+
+Each critical fix was disabled, one at a time, and its test run
+(`go test -run`). 52 mutations were applied; 10 did not compile at first and
+were rewritten.
+
+- **Caught on the development machine (Windows):** every test below failed
+  when its fix was removed: R22-01 (both parts), R3-03, R7-02, R3-01, R32-01,
+  R14-02, R21-02, R28-02 (with both locking layers removed), R6-01, R6-02,
+  R30-01, R31-01, R1-01, R9-02, R18-03, R60-01, R18-04 (ledger and state),
+  R53-01, R105-01, R28-01, R15-01, R35-01, R33-01, R17-04, R91-01, R87-01,
+  R63-01, R10-03, R8-01 (and dry runs taking no lock), R9-03, R13-02, R17-01,
+  R56-01 (both parts), R16-01, R16-02, R18-05, R115-01, R83-01, R17-02,
+  R2-01, R2-02 (Go and `install.sh`), R17-06, R29-01 (both parts), R19-04.
+- **Caught on Linux CI** (their assertions are Unix-only, so they pass on
+  Windows): R12-01 and R16-05. A throwaway branch with only those two fixes
+  disabled failed `Test (ubuntu-latest)` on exactly
+  `TestLegacyPFXRotationKeepsSharedDirectory` and
+  `TestCollectReportsUnreadableDirectories`; the branch was deleted.
+- **A gap found and closed:** the first test for R19-04 passed an explicit
+  directory and so passed even with the production default reverted to the
+  user's temporary directory. The default is now a method with its own test
+  (`TestWindowsDefaultStagingIsNotTemp`), which fails without the fix.
+- **Not mutation-tested:** the installers' own branches (pre-release refused,
+  requested version must match, a binary that does not run) are covered by the
+  end-to-end tests on Linux, macOS and Windows CI, which passed, but were not
+  run with the fix disabled (they need a disposable VM). The UAC parameter
+  forwarding of `install.ps1` (R10-02) cannot be tested without a real UAC
+  prompt; only its quoting function is. The Unix no-gap swap of the updater
+  (R2-04) has no test of the "no moment without an executable" property.
+
 ### Release tooling decisions
 
 | ID | Decision |
