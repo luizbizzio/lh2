@@ -204,7 +204,9 @@ func (a *App) printSelftest(st *selftest, minutes int) {
 	a.ui.Println("")
 	a.ui.KV("1. Open on the device", base+"/")
 	a.ui.KV("   Test root SHA-256", pki.FingerprintColon(st.Root))
-	a.ui.Println("2. Install and trust the test root, then open each page:")
+	a.ui.Println("2. Install the test root. Before trusting it, compare the SHA-256 fingerprint the")
+	a.ui.Println("   device shows for the installed certificate with the one above: the page comes")
+	a.ui.Println("   over plain HTTP, so only that check proves it is this test root. Then open each page:")
 	for _, c := range st.Cases {
 		a.ui.Printf("   https://%s  %s (%s mode)\n", net.JoinHostPort(st.Host.String(), strconv.Itoa(c.Port)), "expected: "+c.Expect, c.Mode)
 	}
@@ -284,7 +286,7 @@ func (st *selftest) indexHandler() http.Handler {
 		b.WriteString(`<!doctype html><meta name="viewport" content="width=device-width"><title>Local HTTPS device self-test</title>`)
 		b.WriteString(`<h1>Local HTTPS device self-test</h1><p>This throwaway test CA is <b>not</b> your Local HTTPS CA. Remove it from this device after testing.</p>`)
 		fmt.Fprintf(&b, `<p>Test root SHA-256: <code>%s</code></p>`, html.EscapeString(pki.FingerprintColon(st.Root)))
-		b.WriteString(`<p>1. Install and trust the test root: <a href="/root.cer">root.cer</a> (iOS, Android, Windows) or <a href="/root.crt">root.crt</a> (PEM).</p><p>2. Open each page and note whether it loads:</p><ul>`)
+		b.WriteString(`<p>1. Install the test root: <a href="/root.cer">root.cer</a> (iOS, Android, Windows) or <a href="/root.crt">root.crt</a> (PEM). Before you trust it, compare the SHA-256 fingerprint your device shows for the installed certificate with the one printed on the computer (not with anything on this page, which comes over plain HTTP).</p><p>2. Open each page and note whether it loads:</p><ul>`)
 		for _, c := range st.Cases {
 			u := "https://" + net.JoinHostPort(st.Host.String(), strconv.Itoa(c.Port)) + "/"
 			fmt.Fprintf(&b, `<li><a href="%s">%s</a> (%s mode): expected, it %s</li>`, html.EscapeString(u), html.EscapeString(c.Name), html.EscapeString(c.Mode), html.EscapeString(c.Expect))

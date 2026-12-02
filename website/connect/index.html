@@ -54,7 +54,10 @@
     <h2>1. Compare the fingerprint</h2>
     <p>The SHA-256 fingerprint must be <strong>exactly</strong> the one
     <code>local-https --connect</code> printed on your server. If it differs, stop.
-    A link or website can lie, but your server's terminal cannot.</p>
+    A link or website can lie, but your server's terminal cannot. A changed page
+    could also show the right number and give you a different file, so check the
+    fingerprint again where your device shows the downloaded certificate's
+    details, before you trust it.</p>
     <div class="card"><div id="fp" class="fingerprint"></div></div>
     <dl>
       <dt>Name</dt><dd id="subject"></dd>
@@ -70,7 +73,8 @@
       <a id="dl-mc" class="button" download="local-https-root.mobileconfig">iPhone / iPad / Mac profile (unsigned)</a>
     </div>
     <p class="warn">The profile is unsigned, so iOS shows it as "Unverified". That is expected:
-    what matters is the fingerprint you compared.</p>
+    what matters is the fingerprint of the installed certificate, which you compare
+    in the profile's details before trusting it.</p>
 
     <h2>3. Trust it on this device</h2>
     <details id="os-ios"><summary>iPhone and iPad</summary>

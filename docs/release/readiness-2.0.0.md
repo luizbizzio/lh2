@@ -11,6 +11,16 @@
 Nothing has been published: no tag, release, container image or website
 deploy. The original repository has not been changed.
 
+**Update 2026-12-02.** An external static review (154 finding IDs) was
+triaged before the beta: the release blockers, every confirmed bug that could
+lose data, corrupt state irreversibly or weaken security, and the small
+confirmed bugs were fixed with regression tests; the rest is scheduled before
+the stable release. Details and the status of every ID:
+[review-2.0-triage.md](../security/review-2.0-triage.md). Notable behaviour
+changes: a beta is installed only when chosen explicitly
+(`LOCAL_HTTPS_VERSION=2.0.0-beta.1`), and a damaged compromise ledger now
+stops renewals until `--repair-ledger` imports a proven copy.
+
 ## The nine acceptance criteria
 
 | # | Criterion (short) | Status | Evidence |

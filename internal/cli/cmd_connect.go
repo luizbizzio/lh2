@@ -41,14 +41,16 @@ func (a *App) cmdConnect(o *opts) int {
 		return ExitOK
 	}
 	if u, _ := url.Parse(base); u != nil && u.Scheme != "https" && !loopbackHost(u.Hostname()) {
-		a.ui.Warn("%s is not HTTPS: someone on the network could change the page. The fingerprint check below still protects you.", base)
+		a.ui.Warn("%s is not HTTPS: someone on the network could change the page. Then only the check of the downloaded certificate on the device protects you.", base)
 	}
 	a.ui.Println("Open this link on the phone or computer that should trust your services.")
 	a.ui.Println("It carries only the PUBLIC Root CA certificate, after the #, which browsers do not send to the website:")
 	a.ui.Println()
 	a.ui.Println("  " + link)
 	a.ui.Println()
-	a.ui.Println("Then check that the page shows exactly this SHA-256 fingerprint. If it differs, stop:")
+	a.ui.Println("The page must show exactly this SHA-256 fingerprint. A changed page could show it and still")
+	a.ui.Println("give you another certificate, so also check it where the device shows the downloaded")
+	a.ui.Println("certificate's details (before you trust it). If either differs, stop:")
 	a.ui.Println()
 	a.ui.Println("  " + fp)
 	a.ui.Println()

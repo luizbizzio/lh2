@@ -140,6 +140,15 @@ both criticality variants.
 - [x] lh-verify-v1 published on lh2 (2026-12-02, maintainer approval): helpers build run 46792254867 with attestations at `715fc3d`; byte-identical to a local rebuild; pins and attestations verified (negative control fails); release re-downloaded and verified ([lh-verify.md](../release/lh-verify.md))
 - 2026-12-02 evidence: CodeQL 0 open alerts (#1-#7 fixed); CI 46790082553 (17 jobs) and integration 46790082628 (21 jobs) green at `715fc3d`; Linux browsers 66 s in the Playwright image, Technitium installer 5 s
 
+## External review triage (2026-12-02)
+
+- [x] Triage of the 154-finding static review: [review-2.0-triage.md](../security/review-2.0-triage.md)
+- [x] Batch A, installers and updates (`289c86b`): explicit beta selection, SemVer ordering, safe binary swap, UAC parameters, backup kept until a successful renewal
+- [x] Batch B, security and regressions (`8f9bbe1`): Tailscale relative path, Technitium redirects, task XML location, v1 directory mode, PFX rotation order, incomplete rollback, Lighttpd restart, clock order, DNS after restart, uninstall, Nginx wildcard, compatibility scope wording, v1 key copy
+- [x] Batch C (`d44ba98`): `--repair-ledger` and fail-closed renewal, malformed state, confirmation, small fixes, scheduler repair
+- [x] Batch D items moved before the beta (`bb7d02e`): global lock for every state change, interrupted restore and root recovery, compromised candidates, backup/restore key checks, removed certificates in `--recover --all`
+- [ ] The scheduled items before the stable release (list in the triage page)
+
 ## Decisions log (beyond the ADRs)
 
 | Date | Decision | Reason |

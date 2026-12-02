@@ -117,11 +117,11 @@ ADR 0012).
   - the site is static and optional; the CLI never depends on it;
   - `/connect` processes data only in the visitor's browser and the code never transmits the fragment, certificate bytes, fingerprint or anything derived from them;
   - CSP and other headers are defence in depth;
-  - users are told to compare the fingerprint with the one printed by their own server terminal.
+  - users are told to compare the fingerprint with the one printed by their own server terminal, both on the page and in the details their device shows for the certificate it actually downloaded (the page's own display is not independent: a changed page can show the right value and serve another file).
 - **Residual:**
   - a malicious or compromised site can serve different JavaScript that shows a wrong fingerprint, swaps the certificate, or exfiltrates it;
   - **CSP does not prevent transmission**: `connect-src 'self'` still allows requests to the site's own origin, and navigation and downloads are not covered by connect-src;
-  - the only real defence is the independent fingerprint comparison, or not using the website (CLI `--export-ca`).
+  - the only real defence is comparing the fingerprint of the certificate the device actually received (as the operating system shows it) with the server terminal, or not using the website (CLI `--export-ca`).
   - The payload is a *public* certificate, so leaking it reveals only that the user runs Local HTTPS and the root's subject name.
 
 ### 3.9 Restoring compromised material (rollback, backup restore, offline root restore)
