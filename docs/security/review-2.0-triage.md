@@ -149,10 +149,14 @@ ledger file that disappeared, and refuses everything when the anchor itself
 is damaged. The way out when nothing can be proven (purge, then install
 again) is tested with a damaged ledger and anchor. The fail-closed state is
 therefore never a dead end: a certificate already deployed keeps working for
-up to 3 days (new installation) or 7 days (migrated v1), and the repair needs
-only a copy at least as new as the recorded heads. The limit stays that a
-record written by a run that stopped before it updated the anchor and the
-state is not protected (the damaged file is kept for investigation).
+their own expiration date (anywhere from hours to 7 days on a new installation, to 40 days on a migrated v1; `--status` shows it), and the repair needs
+only a copy at least as new as the recorded heads. A run that stopped after writing a
+ledger record and before writing the anchor and the state leaves those heads
+behind while the ledger itself, intact, still blocks the material; the next
+renewal now brings the anchor up (`SyncAnchor`), and
+`TestInterruptedLedgerWriteIsClosedByNextRenewal` shows that, after it, a copy
+without the newest record is refused. What remains is a second, independent
+failure inside that window (the ledger file lost before any renewal runs).
 
 ### Do the regression tests fail without their fix?
 

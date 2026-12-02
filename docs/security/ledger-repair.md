@@ -17,12 +17,19 @@ back:
   issued or deployed. `--renew --dry-run` still shows what would happen.
 - Rollback to an old certificate, `--restore`, `--online-root`: refused.
 
-Certificates already deployed keep working until they expire, so there is
-time to repair: up to 3 days on a default new installation (7-day
-certificates renewed with 3 days left), up to 7 days on a migrated 1.x
-installation.
+Certificates already deployed keep working **until their own expiration
+date**, and no longer: nothing renews them while the ledger is damaged. The
+time you have to repair is therefore that date minus now, and it differs per
+certificate. Run `local-https --status` (it works with a damaged ledger) to
+see each expiry. As a guide: a new installation issues 7-day certificates and
+renews them with 3 days left, so a certificate can have anywhere from a few
+hours to 7 days left when the ledger is damaged (a host that was already
+failing to renew may have less than 3); a migrated 1.x installation issues
+40-day certificates and renews them with 7 days left. A certificate that
+expires before the ledger is repaired stops working until it is.
 
-`--status` and `--doctor` keep working and say what is wrong.
+`--status` and `--doctor` keep working and say what is wrong. Repair first,
+or plan the replacement (below) before the earliest expiry.
 
 ## Repair
 

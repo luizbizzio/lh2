@@ -298,6 +298,11 @@ func TestLedgerFailClosedAndRepair(t *testing.T) {
 	if code, _, _ := h.run("--renew", "--dry-run"); code != ExitOK {
 		t.Fatal("a dry run stays available for diagnosis")
 	}
+	// The expiry of every certificate stays visible: it is the time left to
+	// repair (docs/security/ledger-repair.md).
+	if code, o, e := h.run("--status"); code != ExitOK || !strings.Contains(strings.ToLower(o), "expires") {
+		t.Fatalf("--status with a damaged ledger must show expiry dates: %d %s %s", code, o, e)
+	}
 	if code, _, _ := h.run("--repair-ledger", filepath.Join(h.root, "missing.json")); code == ExitOK {
 		t.Fatal("a missing copy must be refused")
 	}
@@ -867,5 +872,89 @@ func TestRepairLedgerKeepsEveryRecord(t *testing.T) {
 	}
 	if code, o, e := h.run("--install", "--domain", "home.lan"); code != ExitOK {
 		t.Fatalf("a fresh installation after the purge: %s %s", o, e)
+	}
+}
+
+// A run interrupted after it wrote the ledger but before it wrote the
+// anchor and the state leaves those heads behind. The ledger itself still
+// blocks the material. One renewal brings the heads up, after which a
+// ledger that lacks the newest record can no longer be accepted as a repair.
+func TestInterruptedLedgerWriteIsClosedByNextRenewal(t *testing.T) {
+	h := newHarness(t)
+	installedWithCert(t, h)
+	a := h.app(new(bytes.Buffer), new(bytes.Buffer))
+	store := a.ledgerStore()
+	older := ledger.New()
+	if err := older.Append(ledger.Record{Kind: ledger.KindLeafKey, SPKISHA256: strings.Repeat("a", 64), Reason: "first"}, h.now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(older); err != nil {
+		t.Fatal(err)
+	}
+	copyOlder := filepath.Join(h.root, "older.json")
+	if err := older.Save(copyOlder, a.PrivateSpec); err != nil {
+		t.Fatal(err)
+	}
+	// The interrupted run: one more record reached the ledger file only.
+	newer, err := ledger.Load(h.paths.LedgerFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := newer.Append(ledger.Record{Kind: ledger.KindLeafKey, SPKISHA256: strings.Repeat("b", 64), Reason: "second"}, h.now); err != nil {
+		t.Fatal(err)
+	}
+	if err := newer.Save(h.paths.LedgerFile, a.PrivateSpec); err != nil {
+		t.Fatal(err)
+	}
+	if anchor, _ := store.Anchor(); anchor.Count != 1 {
+		t.Fatalf("setup: anchor must be behind, got %d", anchor.Count)
+	}
+	// While the ledger is intact the newest record blocks its key.
+	led, err := a.loadLedger(mustState(t, h))
+	if err != nil || led.Check(strings.Repeat("b", 64), "") == nil {
+		t.Fatalf("the intact ledger must still block the key: %v", err)
+	}
+	if code, o, e := h.run("--renew"); code != ExitOK {
+		t.Fatalf("renew: %s %s", o, e)
+	}
+	if anchor, _ := store.Anchor(); anchor.Count != 2 {
+		t.Fatalf("the renewal must bring the anchor up to the ledger, got %d", anchor.Count)
+	}
+	// Now the ledger is lost; the copy without the newest record is refused.
+	if err := os.WriteFile(h.paths.LedgerFile, []byte("{garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := h.run("--repair-ledger", copyOlder); code == ExitOK || !strings.Contains(errOut, "older than") {
+		t.Fatalf("a copy without the newest record must be refused: %d %s", code, errOut)
+	}
+}
+
+func mustState(t *testing.T, h *harness) *state.State {
+	t.Helper()
+	st, err := state.Load(h.paths.StateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// A stable installation is never moved to a beta by --update: the default
+// release location (GitHub's "latest", which never points to a pre-release)
+// does not accept one, and only an explicit LOCAL_HTTPS_RELEASE_BASE does.
+func TestUpdateAcceptsPrereleaseOnlyFromExplicitBase(t *testing.T) {
+	h := newHarness(t)
+	a := h.app(new(bytes.Buffer), new(bytes.Buffer))
+	a.Updater = nil
+	u, err := a.newUpdater()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.AllowPrerelease || !strings.Contains(u.Base, "/releases/latest/download") {
+		t.Fatalf("default: AllowPrerelease=%v base=%s", u.AllowPrerelease, u.Base)
+	}
+	h.env["LOCAL_HTTPS_RELEASE_BASE"] = "https://example.test/beta"
+	u, err = h.app(new(bytes.Buffer), new(bytes.Buffer)).newUpdater()
+	if err != nil || !u.AllowPrerelease {
+		t.Fatalf("an explicit base allows a pre-release: %v", err)
 	}
 }

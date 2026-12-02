@@ -356,6 +356,24 @@ func (s Store) Load(stateHead Head) (*Ledger, error) {
 	return l, nil
 }
 
+// SyncAnchor brings the anchor file up to the head of l (which Load has
+// already shown to contain the anchor's head). A run that stopped between
+// writing the ledger and writing the anchor leaves the anchor behind; until
+// it is brought up, a damaged ledger could be repaired with a copy that
+// lacks the newest records.
+func (s Store) SyncAnchor(l *Ledger) error {
+	a, err := s.readAnchor()
+	if err != nil {
+		return err
+	}
+	h := l.Head()
+	if h.Count <= a.Count {
+		return nil
+	}
+	b, _ := json.Marshal(h)
+	return keystore.WriteFileAtomic(s.AnchorPath, append(b, '\n'), s.AnchorSpec)
+}
+
 // Save writes the ledger, then the anchor. If the process stops between
 // the two writes the anchor is merely behind, which Load accepts.
 func (s Store) Save(l *Ledger) (Head, error) {

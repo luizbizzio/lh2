@@ -222,10 +222,17 @@ func (a *App) renewOpts(cfg *config.Config, args renewArgs) int {
 		// deployed. A dry run still shows what would happen.
 		if !dry {
 			a.ui.Error("%v.", lerr)
-			a.ui.Error("The compromise ledger cannot be verified, so nothing is issued or deployed. Repair it: local-https --repair-ledger FILE (see --doctor). Certificates already deployed keep working until they expire.")
+			a.ui.Error("The compromise ledger cannot be verified, so nothing is issued or deployed. Repair it: local-https --repair-ledger FILE (see --doctor). Certificates already deployed keep working until their own expiry date (local-https --status shows it); renew-before-expiry stops until the ledger is repaired.")
 			return ExitError
 		}
 		a.ui.Warn("%v. Renewals are refused until the ledger is repaired (local-https --repair-ledger FILE).", lerr)
+	} else if !dry {
+		// A run interrupted after it wrote the ledger and before it wrote the
+		// anchor leaves the anchor behind: catch it up now, so the heads that
+		// protect the newest records are current within one renewal.
+		if err := a.ledgerStore().SyncAnchor(led); err != nil {
+			a.ui.Warn("ledger anchor: %v", err)
+		}
 	}
 	// Never sign with a CA recorded as compromised (checked before the
 	// root may sign a new intermediate below).
