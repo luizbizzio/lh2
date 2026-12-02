@@ -119,10 +119,49 @@ setup; most are reliability, diagnostics or hardening.
 - **Platform and privilege boundaries (conditional, need an attacker with
   local write access first):** R5-01, R5-02, R8-03, R19-02 and Review 92,
   R19-03, R62-01, R75-01, R90-01, R134-01 and Review 135, Review 116.
-- **Release tooling:** R20-02, R20-03, R29-01, R67-01.
+- **Release tooling:** none left for the beta; see "Release tooling
+  decisions" below (R20-03 keeps a documented limit).
 - **Other:** R4-01 (schedule vs `check_interval`), R11-02, R23-01, R23-02,
   R23-03, R24-02, R24-03, R26-01, R26-02, R36-01, R37-01, R55-01, R66-01,
   R68-01, R73-01, Reviews 94, 99.
+
+## Final validation before the beta
+
+### R17-02 for migrated v1 installations
+
+A root recovery of a migrated installation touches only `rootCA.crt` and
+`rootCA.key`. The recovery records the old root in the ledger first, then
+deletes the old key, writes the new key and writes the new certificate.
+`LoadRoot` reads only the certificate, so running `--recover --root` again
+resumes at any of those points: the old root is recorded once (duplicates
+are ignored), the leftover key is replaced, and nothing can be issued from
+the old root in between (renewal refuses it). No code change was needed;
+`TestInterruptedLegacyRootRecoveryResumes` covers both interruption points
+and a renewal afterwards. For the new hierarchy the resume support was added
+earlier (`TestInterruptedRootRecoveryResumes`).
+
+### Ledger repair and fail-closed
+
+`TestRepairLedgerKeepsEveryRecord` shows that `--repair-ledger` refuses an
+older copy and a divergent copy (same length, different record), accepts a
+copy that extends the recorded ledger and keeps every record, repairs a
+ledger file that disappeared, and refuses everything when the anchor itself
+is damaged. The way out when nothing can be proven (purge, then install
+again) is tested with a damaged ledger and anchor. The fail-closed state is
+therefore never a dead end: a certificate already deployed keeps working for
+up to 3 days (new installation) or 7 days (migrated v1), and the repair needs
+only a copy at least as new as the recorded heads. The limit stays that a
+record written by a run that stopped before it updated the anchor and the
+state is not protected (the damaged file is kept for investigation).
+
+### Release tooling decisions
+
+| ID | Decision |
+|---|---|
+| R20-02 | Closed for the beta. The installers parse the manifest more loosely than Go, but only a validly signed manifest reaches them, and the only signer is `releasesign manifest`, which writes the canonical form (Go's parser refuses anything else). A malformed or duplicated asset line makes the shell installer stop (the name, size and hash checks fail). The installers' end-to-end tests install manifests made by that tool. |
+| R20-03 | Partly fixed. The `wget` fallback (BusyBox) now has the same 600 s timeout as `curl`. Not changed: it has no size limit while downloading (curl has 256 MiB), and PowerShell reads the manifest and signature without a bound. The size is checked against the signed manifest afterwards, so this is a resource limit for a hostile server or network, not an integrity problem. Scheduled before the stable release. |
+| R29-01 | Fixed. `releasesign manifest -all` (used by `build.sh`) fails when a binary is missing, and `releasesign verify -dir DIR -all` rehashes the ten binaries against the signed manifest and refuses a missing, changed or extra file. The signing procedure uses it. The installers already refuse a binary that does not match the manifest, so this prevents publishing a wrong set, not an installation of one. |
+| R67-01 | Fixed. `build.sh` and `build-helpers.sh` refuse ignored Go files and `go.work` (git ignores them, Go compiles them), and set `GOWORK=off`. The signing procedure's comparison with the CI build remains the main protection. The guard was tested with a real ignored `.go` file. |
 
 ## Severity corrections
 

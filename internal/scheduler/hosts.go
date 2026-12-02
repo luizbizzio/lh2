@@ -201,11 +201,17 @@ func utf16File(s string) []byte {
 	return b
 }
 
-func (w Windows) Install(ctx context.Context) (string, error) {
-	dir := w.TempDir
-	if dir == "" {
-		dir = filepath.Join(platform.Default().StateDir, "task")
+// stagingDir is where the task XML is written: TempDir if set, otherwise a
+// private directory in the state directory, never the user's %TEMP%.
+func (w Windows) stagingDir() string {
+	if w.TempDir != "" {
+		return w.TempDir
 	}
+	return filepath.Join(platform.Default().StateDir, "task")
+}
+
+func (w Windows) Install(ctx context.Context) (string, error) {
+	dir := w.stagingDir()
 	ds, fs := keystore.PrivateDir(), keystore.Private()
 	if w.DirSpec != nil {
 		ds = *w.DirSpec

@@ -183,3 +183,18 @@ func TestTaskXMLStagedInProtectedDir(t *testing.T) {
 		t.Fatal("the task XML must be removed after registration")
 	}
 }
+
+// R19-04: unless told otherwise, the task XML is staged under the state
+// directory, never in the temporary directory of the user.
+func TestWindowsDefaultStagingIsNotTemp(t *testing.T) {
+	got := Windows{}.stagingDir()
+	if want := filepath.Join(platform.Default().StateDir, "task"); got != want {
+		t.Fatalf("default staging directory %q, want %q", got, want)
+	}
+	if strings.HasPrefix(strings.ToLower(got), strings.ToLower(os.TempDir())) {
+		t.Fatalf("%q is inside the temporary directory", got)
+	}
+	if (Windows{TempDir: "/x"}).stagingDir() != "/x" {
+		t.Fatal("an explicit directory wins")
+	}
+}
