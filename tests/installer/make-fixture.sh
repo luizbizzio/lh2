@@ -21,6 +21,8 @@
 # OUT/recovery   2.0.2, signed by the backup key (after a primary compromise)
 # OUT/badmanifest 2.0.1 with its manifest changed after signing (version 2.0.9)
 # OUT/badsigfile 2.0.1 with random bytes as signatures
+# OUT/beta2, OUT/beta10  2.0.0-beta.2 and 2.0.0-beta.10, correctly signed
+# OUT/broken     2.0.3, correctly signed, but its binaries do not run
 # OUT/helpers    lh-verify builds (pinned in OUT/install.sh)
 # OUT/badhelpers lh-verify builds with one byte appended
 # OUT/install.sh, OUT/install.ps1  installers trusting the test (primary) and backup keys
@@ -63,6 +65,18 @@ mkdir -p "$OUT/other" "$OUT/backup"
 build 2.0.0 "$OUT/good" && sign 2.0.0 "$OUT/good" "$OUT/test.key.pem"
 build 2.0.1 "$OUT/newer" && sign 2.0.1 "$OUT/newer" "$OUT/test.key.pem"
 build 1.9.9 "$OUT/old" && sign 1.9.9 "$OUT/old" "$OUT/test.key.pem"
+# Pre-releases: installed only when chosen explicitly; beta.10 > beta.2.
+build 2.0.0-beta.2 "$OUT/beta2" && sign 2.0.0-beta.2 "$OUT/beta2" "$OUT/test.key.pem"
+build 2.0.0-beta.10 "$OUT/beta10" && sign 2.0.0-beta.10 "$OUT/beta10" "$OUT/test.key.pem"
+# Signed correctly, but the binaries are random bytes: the installers must
+# notice before replacing a working installation.
+mkdir -p "$OUT/broken"
+for p in $PLATFORMS; do
+  os=${p%/*}; arch=${p#*/}; ext=""
+  [ "$os" = windows ] && ext=.exe
+  head -c 4096 /dev/urandom >"$OUT/broken/local-https-$os-$arch$ext"
+done
+sign 2.0.3 "$OUT/broken" "$OUT/test.key.pem"
 mkdir -p "$OUT/badsig" "$OUT/badbin" "$OUT/badnewer"
 cp "$OUT/good"/* "$OUT/badsig/" && sign 2.0.0 "$OUT/badsig" "$OUT/other/test.key.pem"
 cp "$OUT/good"/* "$OUT/badbin/"

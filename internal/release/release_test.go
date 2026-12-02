@@ -80,6 +80,14 @@ func TestCompareVersions(t *testing.T) {
 	}{
 		{"2.0.0", "2.0.0", 0}, {"2.0.1", "2.0.0", 1}, {"1.9.9", "2.0.0", -1}, {"2.10.0", "2.9.0", 1},
 		{"2.0.0-dev", "2.0.0", -1}, {"2.0.0", "2.0.0-rc.1", 1}, {"2.0.0-rc.1", "2.0.0-rc.2", -1},
+		// R2-02: numeric identifiers compare by value, not as text.
+		{"2.0.0-beta.10", "2.0.0-beta.2", 1}, {"2.0.0-beta.2", "2.0.0-beta.10", -1},
+		{"2.0.0-beta.9", "2.0.0-beta.10", -1}, {"2.0.0-beta.10", "2.0.0-beta.10", 0},
+		// SemVer 11.4: numeric < alphanumeric; a shorter label sorts first.
+		{"2.0.0-1", "2.0.0-alpha", -1}, {"2.0.0-alpha", "2.0.0-alpha.1", -1},
+		{"2.0.0-alpha.1", "2.0.0-alpha.beta", -1}, {"2.0.0-beta", "2.0.0-beta.2", -1},
+		{"2.0.0-beta.11", "2.0.0-rc.1", -1}, {"2.0.0-rc.1", "2.0.0", -1},
+		{"2.0.0-0", "2.0.0-beta.1", -1}, {"2.0.0-beta.1", "1.9.9", 1},
 	} {
 		got, err := CompareVersions(c.a, c.b)
 		if err != nil || got != c.want {
@@ -88,6 +96,9 @@ func TestCompareVersions(t *testing.T) {
 	}
 	if _, err := CompareVersions("1.1", "2.0.0"); err == nil {
 		t.Fatal("invalid versions must be rejected")
+	}
+	if !IsPrerelease("2.0.0-beta.1") || IsPrerelease("2.0.0") || IsPrerelease("bad") {
+		t.Fatal("IsPrerelease")
 	}
 }
 

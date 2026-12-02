@@ -31,7 +31,6 @@ import (
 	"github.com/luizbizzio/local-https/internal/renewal"
 	"github.com/luizbizzio/local-https/internal/secret"
 	"github.com/luizbizzio/local-https/internal/state"
-	"github.com/luizbizzio/local-https/internal/updater"
 )
 
 type engineLog struct{ u *ui }
@@ -42,13 +41,6 @@ func (l engineLog) Warn(m string) { l.u.Warn("%s", m) }
 func (a *App) cmdRenew(o *opts) int {
 	if !a.requirePrivileged() {
 		return ExitError
-	}
-	// This binary runs, so an update that left the previous one behind
-	// succeeded: remove the backup (not in tests, which run the test binary).
-	if a.Updater == nil && a.Executable == nil {
-		if exe, err := updater.Exe(); err == nil {
-			updater.Cleanup(exe)
-		}
 	}
 	ctx := context.Background()
 	if j := o.value("--jitter"); j != "" {
@@ -115,7 +107,13 @@ func (a *App) cmdRenew(o *opts) int {
 		}
 		only = []string{id}
 	}
-	return a.renew(cfg, only, o.has("--force-renew"), o.has("--dry-run"))
+	code := a.renew(cfg, only, o.has("--force-renew"), o.has("--dry-run"))
+	if code == ExitOK && !o.has("--dry-run") {
+		// A successful renewal shows that an updated binary works: only now
+		// is the previous one, kept by --update or the installer, removed.
+		a.cleanupAfterUpdate()
+	}
+	return code
 }
 
 func (a *App) ledgerStore() ledger.Store {

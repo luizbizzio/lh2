@@ -86,6 +86,10 @@ jobs:
           shellcheck -x -P SCRIPTDIR -e SC2024 tests/installer/*.sh tests/integration/*.sh tests/browser/*.sh tools/release/*.sh tools/site/*.sh
           dash -n install.sh
           bash -n install.sh
+          # Version ordering (pre-releases, beta.2 < beta.10) in both installers.
+          dash tests/installer/version-order.sh
+          bash tests/installer/version-order.sh
+          pwsh -NoProfile -File tests/installer/version-order.ps1
           head -c 2 install.sh | grep -q '^#!' && grep -q '^EXPECTED_SHA256_DEFAULT=' install.sh
           pwsh -NoProfile -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("install.ps1", [ref]$null, [ref]$e); if ($e) { $e | Out-String; exit 1 }'
           go run ./tools/releasesign embed -check

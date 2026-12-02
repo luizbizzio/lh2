@@ -88,7 +88,7 @@ both criticality variants.
 - [x] `tools/releasesign`: keygen (age-encrypted), manifest, sign, verify, pins, embed (CI `-check`), testkey
 - [x] `install.sh`: OpenSSL/LibreSSL or pinned lh-verify, else stop; no fallback after a failed OpenSSL check; size, SHA-256, minimum version, no downgrade; https only; v1 updater markers
 - [x] `install.ps1`: .NET ECDsaCng, same checks, Program Files, machine PATH, UAC relaunch
-- [x] `--update`: signed manifest, newer only, size and SHA-256, test-run before and after the swap, rollback, Windows rename of the running executable, `.bak` until the next run
+- [x] `--update`: signed manifest, newer only, size and SHA-256, test-run before and after the swap, rollback, Windows rename of the running executable, `.bak` until the next successful renewal (revised before beta: R17-06)
 - [x] Schedules: Windows Task Scheduler, macOS launchd, FreeBSD cron.d (real Windows and macOS tests in CI)
 - [x] Release workflow: reproducible build with rebuild comparison, SBOMs, size budget, unsigned artifact; no publishing
 - [x] Docker image: scratch, non-root, `/data`, `run` loop, `--update` disabled; tested in CI, never pushed

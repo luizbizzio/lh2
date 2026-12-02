@@ -33,7 +33,21 @@ func (a *App) newUpdater() (*updater.Updater, error) {
 	}
 	osName, arch := release.CurrentPlatform()
 	return &updater.Updater{Base: base, Client: updater.NewClient(), Keys: keys, Exe: exe,
-		Current: buildinfo.Version, OS: osName, Arch: arch}, nil
+		Current: buildinfo.Version, OS: osName, Arch: arch,
+		AllowPrerelease: a.Getenv("LOCAL_HTTPS_RELEASE_BASE") != ""}, nil
+}
+
+// cleanupAfterUpdate removes the binary an update kept aside. It runs only
+// after a successful renewal: that, not merely starting, shows the new
+// version works.
+func (a *App) cleanupAfterUpdate() {
+	exe := updater.Exe
+	if a.Executable != nil {
+		exe = a.Executable
+	}
+	if p, err := exe(); err == nil {
+		updater.Cleanup(p)
+	}
 }
 
 // cmdUpdate installs a newer signed release (v1: --update [--yes]). It
@@ -52,7 +66,8 @@ func (a *App) cmdUpdate(o *opts) int {
 		a.ui.Error("%v", err)
 		return ExitError
 	}
-	updater.Cleanup(u.Exe)
+	// The previous binary (u.BackupPath) is not removed here: --check
+	// changes nothing, and the next successful renewal removes it.
 	a.ui.Info("Checking %s", u.Base)
 	p, err := u.Check(ctx)
 	if err != nil {
@@ -81,6 +96,6 @@ func (a *App) cmdUpdate(o *opts) int {
 		a.ui.Error("Update failed: %v", err)
 		return ExitError
 	}
-	a.ui.OK("Updated to local-https %s (%s). The previous binary is kept as %s until the next run.", p.Manifest.Version, u.Exe, u.BackupPath())
+	a.ui.OK("Updated to local-https %s (%s). The previous binary is kept as %s until the next successful renewal.", p.Manifest.Version, u.Exe, u.BackupPath())
 	return ExitOK
 }

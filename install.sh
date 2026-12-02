@@ -14,11 +14,14 @@
 # signature with OpenSSL/LibreSSL or, without them, with the small
 # lh-verify helper whose SHA-256 is pinned below. There is no way to skip
 # verification. Then it checks the binary's size and SHA-256 against the
-# manifest, refuses downgrades, installs the binary (root is needed only
-# for that step) and runs "local-https --install".
+# manifest, refuses downgrades, checks that the new binary runs before it
+# replaces anything (the previous one is kept as local-https.bak until the
+# next successful renewal, and put back if the swap fails), installs it
+# (root is needed only for that step) and runs "local-https --install".
 #
 # Environment:
-#   LOCAL_HTTPS_VERSION=X.Y.Z      install that release instead of the latest
+#   LOCAL_HTTPS_VERSION=X.Y.Z      install exactly that release instead of the latest
+#                                  (needed for a pre-release such as 2.0.0-beta.1)
 #   LOCAL_HTTPS_RELEASE_BASE=URL   where manifest.json and the binaries are
 #   LOCAL_HTTPS_HELPER_BASE=URL    where lh-verify is
 #   LOCAL_HTTPS_UPDATE_ONLY=1      install the binary only (v1 --update)
@@ -120,9 +123,9 @@ fetch() {
   if [ "$DL" = curl ]; then
     proto='=https'
     [ "${INSECURE_LOCAL:-0}" = 1 ] && proto='=https,http'
-    curl -fsSL --proto "$proto" --retry 2 --max-time 600 --max-filesize 268435456 -o "$2" "$1" || die "download failed: $1"
+    curl -fsSL --proto "$proto" --retry 2 --max-time 600 --max-filesize 268435456 -o "$2" "$1" || die "download failed: $1${FETCH_HINT:-}"
   else
-    wget -q -O "$2" "$1" || die "download failed: $1"
+    wget -q -O "$2" "$1" || die "download failed: $1${FETCH_HINT:-}"
   fi
 }
 
@@ -194,21 +197,47 @@ verify_manifest() {
   die "the release manifest signature is NOT valid (checked with lh-verify). Nothing was installed."
 }
 
-# version_ge A B: true when A >= B (X.Y.Z with optional -pre; a pre-release
-# sorts before its release).
+# version_ge A B: true when A >= B. Versions are X.Y.Z with an optional
+# -pre-release label ordered as SemVer 2.0.0 does: a pre-release sorts
+# before its release, and its dot-separated identifiers compare
+# numerically when both are numbers (beta.2 < beta.10), numbers before
+# words, and a shorter label first (beta < beta.1).
 version_ge() {
-  awk -v a="$1" -v b="$2" 'BEGIN {
-    split(a, pa, "-"); split(b, pb, "-")
-    na = split(pa[1], x, "."); nb = split(pb[1], y, ".")
+  awk -v a="$1" -v b="$2" '
+  function cmpid(x, y,  nx, ny) {
+    nx = (x ~ /^[0-9]+$/); ny = (y ~ /^[0-9]+$/)
+    if (nx && ny) {
+      sub(/^0+/, "", x); sub(/^0+/, "", y)
+      if (length(x) != length(y)) return (length(x) < length(y)) ? -1 : 1
+    } else if (nx) {
+      return -1
+    } else if (ny) {
+      return 1
+    }
+    if ((x "") < (y "")) return -1
+    if ((x "") > (y "")) return 1
+    return 0
+  }
+  BEGIN {
+    ca = a; pa = ""; i = index(a, "-"); if (i > 0) { ca = substr(a, 1, i - 1); pa = substr(a, i + 1) }
+    cb = b; pb = ""; i = index(b, "-"); if (i > 0) { cb = substr(b, 1, i - 1); pb = substr(b, i + 1) }
+    na = split(ca, x, "."); nb = split(cb, y, ".")
     if (na != 3 || nb != 3) exit 1
     for (i = 1; i <= 3; i++) {
+      if (x[i] !~ /^[0-9]+$/ || y[i] !~ /^[0-9]+$/) exit 1
       if (x[i] + 0 > y[i] + 0) exit 0
       if (x[i] + 0 < y[i] + 0) exit 1
     }
-    if (pa[2] == pb[2]) exit 0
-    if (pa[2] == "") exit 0
-    if (pb[2] == "") exit 1
-    exit !(pa[2] > pb[2])
+    if (pa == pb) exit 0
+    if (pa == "") exit 0
+    if (pb == "") exit 1
+    n = split(pa, p, "."); m = split(pb, q, ".")
+    for (i = 1; i <= n && i <= m; i++) {
+      c = cmpid(p[i], q[i])
+      if (c > 0) exit 0
+      if (c < 0) exit 1
+    }
+    exit (n >= m) ? 0 : 1
   }'
 }
 
@@ -227,8 +256,10 @@ run_root() {
 main() {
   detect_platform
   pick_downloader
-  if [ -n "${LOCAL_HTTPS_VERSION:-}" ]; then
-    BASE=${LOCAL_HTTPS_RELEASE_BASE:-https://github.com/$REPO/releases/download/v$LOCAL_HTTPS_VERSION}
+  REQ=${LOCAL_HTTPS_VERSION:-}
+  REQ=${REQ#v}
+  if [ -n "$REQ" ]; then
+    BASE=${LOCAL_HTTPS_RELEASE_BASE:-https://github.com/$REPO/releases/download/v$REQ}
   else
     BASE=${LOCAL_HTTPS_RELEASE_BASE:-https://github.com/$REPO/releases/latest/download}
   fi
@@ -241,7 +272,11 @@ main() {
   [ "$nkeys" -gt 0 ] || die "this installer contains no trusted release keys (development copy); nothing can be verified, so nothing is installed"
 
   info "Local HTTPS installer $INSTALLER_VERSION: downloading the release manifest from $BASE"
+  if [ -z "$REQ" ] && [ -z "${LOCAL_HTTPS_RELEASE_BASE:-}" ]; then
+    FETCH_HINT=" (no stable release may be published yet; a pre-release is installed only with LOCAL_HTTPS_VERSION=X.Y.Z-label)"
+  fi
   fetch "$BASE/manifest.json" "$TMP/manifest.json"
+  FETCH_HINT=""
   fetch "$BASE/manifest.json.sig" "$TMP/manifest.json.sig"
   verify_manifest
   ok "Release manifest signature verified with $METHOD"
@@ -253,7 +288,17 @@ main() {
 
   VERSION=$(sed -n 's/^"version": "\([0-9A-Za-z.-]*\)",$/\1/p' "$TMP/manifest.json")
   [ -n "$VERSION" ] || die "the manifest has no version"
-  version_ge "$VERSION" "$MIN_VERSION" || die "release $VERSION is older than $MIN_VERSION, the oldest this installer accepts"
+  # The signed version must be the one asked for; without a request only a
+  # stable release is accepted, so nobody is moved to a pre-release.
+  if [ -n "$REQ" ]; then
+    [ "$VERSION" = "$REQ" ] || die "the signed manifest is for release $VERSION, not the requested $REQ. Nothing was installed."
+  else
+    case "$VERSION" in
+      *-*) die "release $VERSION is a pre-release; install it only by choosing it explicitly (LOCAL_HTTPS_VERSION=$VERSION). Nothing was installed." ;;
+    esac
+  fi
+  # $MIN_VERSION-0 is the lowest pre-release of $MIN_VERSION (its betas are accepted).
+  version_ge "$VERSION" "$MIN_VERSION-0" || die "release $VERSION is older than $MIN_VERSION, the oldest this installer accepts"
 
   line=$(grep "^{\"os\": \"$OS\", \"arch\": \"$ARCH\"," "$TMP/manifest.json" || true)
   [ -n "$line" ] || die "release $VERSION has no build for $OS/$ARCH"
@@ -281,12 +326,34 @@ main() {
 
   info "Installing to $BIN_DIR/local-https (needs root)"
   run_root mkdir -p "$BIN_DIR"
+  run_root rm -f "$BIN_DIR/local-https.new"
   run_root cp "$TMP/local-https" "$BIN_DIR/local-https.new"
   run_root chmod 755 "$BIN_DIR/local-https.new"
+  # A correctly signed binary may still not run here: check it where it
+  # will run before it replaces anything.
+  newver=$("$BIN_DIR/local-https.new" --version 2>/dev/null | awk '{print $NF}')
+  if [ "$newver" != "$VERSION" ]; then
+    run_root rm -f "$BIN_DIR/local-https.new"
+    die "the new binary does not run on this system (it reports '${newver:-nothing}', expected $VERSION). The installed version was not changed."
+  fi
+  had_old=0
+  if [ -e "$BIN_DIR/local-https" ]; then
+    # Kept until the next successful renewal, and put back if the swap fails.
+    run_root cp -p "$BIN_DIR/local-https" "$BIN_DIR/local-https.bak"
+    had_old=1
+  fi
   run_root mv -f "$BIN_DIR/local-https.new" "$BIN_DIR/local-https"
-  installed=$("$BIN_DIR/local-https" --version | awk '{print $NF}')
-  [ "$installed" = "$VERSION" ] || die "the installed binary reports $installed, expected $VERSION"
+  installed=$("$BIN_DIR/local-https" --version 2>/dev/null | awk '{print $NF}')
+  if [ "$installed" != "$VERSION" ]; then
+    if [ "$had_old" = 1 ]; then
+      run_root mv -f "$BIN_DIR/local-https.bak" "$BIN_DIR/local-https"
+      die "the installed binary reports '${installed:-nothing}', expected $VERSION; the previous version was restored"
+    fi
+    run_root rm -f "$BIN_DIR/local-https"
+    die "the installed binary reports '${installed:-nothing}', expected $VERSION; it was removed"
+  fi
   ok "Installed local-https $VERSION"
+  [ "$had_old" = 0 ] || info "The previous binary is kept as $BIN_DIR/local-https.bak until the next successful renewal"
 
   if [ "${LOCAL_HTTPS_UPDATE_ONLY:-0}" = 1 ]; then
     return 0

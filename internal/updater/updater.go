@@ -47,6 +47,11 @@ type Updater struct {
 	// Probe runs a binary with --version and returns its output (default:
 	// executes it).
 	Probe func(ctx context.Context, path string) (string, error)
+	// AllowPrerelease accepts a pre-release (2.0.0-beta.1). Pre-releases
+	// are installed only when the release location was chosen explicitly
+	// (LOCAL_HTTPS_RELEASE_BASE): the default "latest" location must never
+	// move a stable installation to one.
+	AllowPrerelease bool
 }
 
 // Plan is the result of Check.
@@ -145,6 +150,9 @@ func (u *Updater) Check(ctx context.Context) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cmp > 0 && release.IsPrerelease(m.Version) && !u.AllowPrerelease {
+		return nil, fmt.Errorf("release %s is a pre-release; pre-releases are installed only when chosen explicitly (LOCAL_HTTPS_RELEASE_BASE)", m.Version)
+	}
 	return &Plan{Manifest: m, Asset: a, KeyID: keyID, Newer: cmp > 0}, nil
 }
 
@@ -202,24 +210,28 @@ func (u *Updater) Apply(ctx context.Context, p *Plan) error {
 	}
 	bak := u.BackupPath()
 	_ = os.Remove(bak)
-	// The running binary can be renamed on every platform (on Windows it
-	// cannot be overwritten), so move it aside first.
-	if err := os.Rename(u.Exe, bak); err != nil {
-		_ = os.Remove(newPath)
-		return fmt.Errorf("move the current binary aside: %w", err)
+	// On Unix the backup is a hard link and the rename replaces the binary
+	// atomically, so the path always holds a working executable (a
+	// scheduled run starting meanwhile finds one). Windows cannot replace a
+	// running executable but can rename it, so it is moved aside first.
+	if runtime.GOOS == "windows" || os.Link(u.Exe, bak) != nil {
+		if err := os.Rename(u.Exe, bak); err != nil {
+			_ = os.Remove(newPath)
+			return fmt.Errorf("move the current binary aside: %w", err)
+		}
 	}
 	if err := os.Rename(newPath, u.Exe); err != nil {
-		_ = os.Rename(bak, u.Exe)
+		if _, serr := os.Stat(u.Exe); serr != nil {
+			_ = os.Rename(bak, u.Exe)
+		}
 		return fmt.Errorf("install the new binary: %w", err)
 	}
 	syncDir(filepath.Dir(u.Exe))
 	if out, err := u.probe(ctx, u.Exe); err != nil || lastLine(out) != want {
-		// Put the old binary back.
-		_ = os.Rename(u.Exe, newPath)
+		// Put the old binary back (a rename replaces the new one in place).
 		if rerr := os.Rename(bak, u.Exe); rerr != nil {
 			return fmt.Errorf("the installed binary failed (%v) and restoring the previous one failed too: %v (it is at %s)", err, rerr, bak)
 		}
-		_ = os.Remove(newPath)
 		return fmt.Errorf("the installed binary did not run correctly (%q); the previous version was restored", out)
 	}
 	return nil
@@ -244,7 +256,9 @@ func syncDir(dir string) {
 }
 
 // Cleanup removes what a previous update left: the backup of the old
-// binary (this binary runs, so the update succeeded) and a stale .new.
+// binary and a stale .new. Callers run it only after a successful
+// renewal, which is the evidence that the new version works (starting is
+// not enough), never from a check-only command.
 func Cleanup(exe string) {
 	for _, p := range []string{exe + ".bak", exe + ".new"} {
 		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {

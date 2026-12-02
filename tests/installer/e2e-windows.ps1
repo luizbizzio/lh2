@@ -17,8 +17,10 @@ $server = Start-Process python -ArgumentList '-m', 'http.server', "$port", '--bi
 $exe = Join-Path $env:ProgramFiles 'Local HTTPS\local-https.exe'
 $failed = $false
 
-function Invoke-Installer([string]$Shell, [string]$Script, [string]$Base) {
-    $out = & $Shell -NoProfile -ExecutionPolicy Bypass -File $Script -UpdateOnly -ReleaseBase "$url/$Base" 2>&1 | Out-String
+function Invoke-Installer([string]$Shell, [string]$Script, [string]$Base, [string]$Version = '') {
+    $extra = @()
+    if ($Version) { $extra = @('-Version', $Version) }
+    $out = & $Shell -NoProfile -ExecutionPolicy Bypass -File $Script -UpdateOnly -ReleaseBase "$url/$Base" @extra 2>&1 | Out-String
     return @{ Code = $LASTEXITCODE; Out = $out }
 }
 function Check([bool]$Cond, [string]$What, $Result) {
@@ -34,6 +36,17 @@ try {
     foreach ($shell in @('powershell.exe', 'pwsh')) {
         Write-Host "=== $shell"
         if (Test-Path $exe) { Remove-Item -Force $exe }
+        # Pre-releases only when chosen explicitly; beta.10 > beta.2 (R2-01, R2-02, R20-01).
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'beta2'
+        Check ($r.Code -ne 0 -and $r.Out -match 'is a pre-release' -and -not (Test-Path $exe)) "$shell refuses a pre-release that was not chosen" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'beta2' '2.0.0-beta.3'
+        Check ($r.Code -ne 0 -and $r.Out -match 'not the requested 2\.0\.0-beta\.3') "$shell refuses a manifest for another version" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'beta2' '2.0.0-beta.2'
+        Check ($r.Code -eq 0 -and (Installed) -eq '2.0.0-beta.2') "$shell installs an explicit beta" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'beta10' 'v2.0.0-beta.10'
+        Check ($r.Code -eq 0 -and (Installed) -eq '2.0.0-beta.10') "$shell accepts beta.10 over beta.2" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'beta2' '2.0.0-beta.2'
+        Check ($r.Code -ne 0 -and $r.Out -match 'Downgrades are refused' -and (Installed) -eq '2.0.0-beta.10') "$shell refuses beta.10 -> beta.2" $r
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'good'
         Check ($r.Code -eq 0 -and $r.Out -match 'verified with \.NET' -and (Installed) -eq '2.0.0') "$shell installs 2.0.0" $r
         $hash = (Get-FileHash $exe).Hash
@@ -47,9 +60,11 @@ try {
         Check ($r.Code -ne 0 -and $r.Out -match 'does not match the SHA-256') "$shell refuses a tampered binary" $r
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'old'
         Check ($r.Code -ne 0 -and $r.Out -match 'older than 2\.0\.0') "$shell refuses a release below the minimum" $r
+        $r = Invoke-Installer $shell "$Fix\install.ps1" 'broken'
+        Check ($r.Code -ne 0 -and $r.Out -match 'does not run on this system' -and -not (Test-Path (Join-Path (Split-Path $exe) 'local-https.new.exe'))) "$shell refuses a signed binary that does not run" $r
         Check ((Get-FileHash $exe).Hash -eq $hash) "$shell refusals leave the binary unchanged" @{ Out = '' }
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'newer'
-        Check ($r.Code -eq 0 -and (Installed) -eq '2.0.1') "$shell upgrades to 2.0.1" $r
+        Check ($r.Code -eq 0 -and (Installed) -eq '2.0.1' -and (Test-Path "$exe.bak") -and (Get-FileHash "$exe.bak").Hash -eq $hash) "$shell upgrades to 2.0.1 and keeps 2.0.0 as .bak" $r
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'good'
         Check ($r.Code -ne 0 -and $r.Out -match 'Downgrades are refused' -and (Installed) -eq '2.0.1') "$shell refuses a downgrade" $r
         # Primary key compromised: the recovery release is signed with the
@@ -77,7 +92,10 @@ try {
     $out = & $exe --update --yes 2>&1 | Out-String
     Check ($LASTEXITCODE -eq 0 -and (Installed) -eq '2.0.1' -and (Test-Path "$exe.bak")) 'update to 2.0.1 with the old executable renamed aside' @{ Out = $out }
     $out = & $exe --update --yes 2>&1 | Out-String
-    Check ($LASTEXITCODE -eq 0 -and $out -match 'up to date' -and -not (Test-Path "$exe.bak")) 'next run reports up to date and removes the backup' @{ Out = $out }
+    Check ($LASTEXITCODE -eq 0 -and $out -match 'up to date') 'next run reports up to date' @{ Out = $out }
+    $out = & $exe --update --check 2>&1 | Out-String
+    # R17-06: kept until a successful renewal, not removed by --update or --check.
+    Check ($LASTEXITCODE -eq 0 -and (Test-Path "$exe.bak")) 'the backup is kept until a successful renewal' @{ Out = $out }
     Remove-Item Env:LOCAL_HTTPS_TEST_RELEASE_KEY, Env:LOCAL_HTTPS_RELEASE_BASE
 
     $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')

@@ -240,10 +240,68 @@ func CompareVersions(a, b string) (int, error) {
 		return 1, nil
 	case pb.pre == "":
 		return -1, nil
-	case pa.pre < pb.pre:
-		return -1, nil
 	}
-	return 1, nil
+	return comparePrerelease(pa.pre, pb.pre), nil
+}
+
+// comparePrerelease orders pre-release labels as SemVer 2.0.0 section 11
+// does: dot-separated identifiers compared left to right, numeric ones by
+// value and below alphanumeric ones, and a shorter label first when all of
+// its identifiers are equal (so beta.2 < beta.10 and beta < beta.1).
+func comparePrerelease(a, b string) int {
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < len(x) && i < len(y); i++ {
+		if c := compareIdentifier(x[i], y[i]); c != 0 {
+			return c
+		}
+	}
+	switch {
+	case len(x) < len(y):
+		return -1
+	case len(x) > len(y):
+		return 1
+	}
+	return 0
+}
+
+func compareIdentifier(a, b string) int {
+	na, nb := isNumeric(a), isNumeric(b)
+	switch {
+	case na && nb:
+		// Compare by length first (no leading zeros are expected, and the
+		// version regexp bounds the length), then digit by digit.
+		a, b = strings.TrimLeft(a, "0"), strings.TrimLeft(b, "0")
+		if len(a) != len(b) {
+			if len(a) < len(b) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	case na:
+		return -1
+	case nb:
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+func isNumeric(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// IsPrerelease reports whether v (a valid version) has a pre-release label.
+func IsPrerelease(v string) bool {
+	p, err := parseVersion(v)
+	return err == nil && p.pre != ""
 }
 
 type version struct {

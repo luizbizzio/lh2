@@ -146,6 +146,31 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// TestPrereleaseNeedsExplicitBase (R2-01): a pre-release served at the
+// default location is refused; an explicitly chosen one is accepted, and
+// pre-releases order numerically (beta.10 after beta.2, R2-02).
+func TestPrereleaseNeedsExplicitBase(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "2.0.0-beta.10", []byte("binary 2.0.0-beta.10"))
+	u := f.updater(t, "2.0.0-beta.2")
+	u.Probe = probeVersion
+	if _, err := u.Check(ctx); err == nil || !strings.Contains(err.Error(), "pre-release") {
+		t.Fatalf("a pre-release must need an explicit choice: %v", err)
+	}
+	u.AllowPrerelease = true
+	p, err := u.Check(ctx)
+	if err != nil || !p.Newer {
+		t.Fatalf("beta.10 must be newer than beta.2: %+v %v", p, err)
+	}
+	if err := u.Apply(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	// A stable installation is never offered an older pre-release.
+	if p, err := f.updater(t, "2.0.0").Check(ctx); err != nil || p.Newer {
+		t.Fatalf("2.0.0-beta.10 is older than 2.0.0: %+v %v", p, err)
+	}
+}
+
 func TestApplyFailuresLeaveTheBinary(t *testing.T) {
 	ctx := context.Background()
 	unchanged := func(u *Updater) {

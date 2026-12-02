@@ -7,8 +7,12 @@
 # Local HTTPS installer for Windows (Windows PowerShell 5.1 or PowerShell 7).
 # It verifies the release manifest's ECDSA P-256 signature with .NET (no
 # extra tools), checks the binary's size and SHA-256, refuses downgrades,
-# installs to "%ProgramFiles%\Local HTTPS", adds it to the machine PATH and
-# runs "local-https --install". There is no way to skip verification.
+# checks that the new binary runs before it replaces anything (the previous
+# one is kept as local-https.exe.bak until the next successful renewal and
+# put back if the swap fails), installs to "%ProgramFiles%\Local HTTPS",
+# adds it to the machine PATH and runs "local-https --install". There is no
+# way to skip verification. LOCAL_HTTPS_VERSION (-Version) installs exactly
+# that release, and is needed for a pre-release such as 2.0.0-beta.1.
 #
 # Environment (or parameters): LOCAL_HTTPS_VERSION, LOCAL_HTTPS_RELEASE_BASE,
 # LOCAL_HTTPS_UPDATE_ONLY=1, LOCAL_HTTPS_NONINTERACTIVE=1.
@@ -43,8 +47,11 @@ function Test-Admin {
     return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-# Compare-Version A B: -1, 0 or 1 (X.Y.Z with an optional -pre-release,
-# which sorts before its release).
+# Compare-Version A B: -1, 0 or 1. Versions are X.Y.Z with an optional
+# -pre-release label ordered as SemVer 2.0.0 does: a pre-release sorts
+# before its release, and its dot-separated identifiers compare
+# numerically when both are numbers (beta.2 < beta.10), numbers before
+# words, and a shorter label first (beta < beta.1).
 function Compare-Version([string]$A, [string]$B) {
     $re = '^(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:-([0-9A-Za-z.-]+))?$'
     $ma = [regex]::Match($A, $re); $mb = [regex]::Match($B, $re)
@@ -57,7 +64,29 @@ function Compare-Version([string]$A, [string]$B) {
     if ($pa -eq $pb) { return 0 }
     if ($pa -eq '') { return 1 }
     if ($pb -eq '') { return -1 }
-    if ([string]::CompareOrdinal($pa, $pb) -lt 0) { return -1 } else { return 1 }
+    $p = $pa.Split('.'); $q = $pb.Split('.')
+    for ($i = 0; $i -lt $p.Count -and $i -lt $q.Count; $i++) {
+        $np = $p[$i] -match '^\d+$'; $nq = $q[$i] -match '^\d+$'
+        if ($np -and $nq) {
+            $x = $p[$i].TrimStart('0'); $y = $q[$i].TrimStart('0')
+            if ($x.Length -ne $y.Length) { if ($x.Length -lt $y.Length) { return -1 } else { return 1 } }
+            $c = [string]::CompareOrdinal($x, $y)
+        } elseif ($np) { return -1 }
+        elseif ($nq) { return 1 }
+        else { $c = [string]::CompareOrdinal($p[$i], $q[$i]) }
+        if ($c -lt 0) { return -1 }
+        if ($c -gt 0) { return 1 }
+    }
+    if ($p.Count -lt $q.Count) { return -1 }
+    if ($p.Count -gt $q.Count) { return 1 }
+    return 0
+}
+
+# ConvertTo-Argument quotes one argument for the command line of the
+# elevated PowerShell (Start-Process joins its arguments with spaces).
+function ConvertTo-Argument([string]$Value) {
+    if ($Value -ne '' -and $Value -notmatch '[\s"]') { return $Value }
+    return '"' + (($Value -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
 }
 
 function Test-Base([string]$Url) {
@@ -95,9 +124,13 @@ function Test-Signature([byte[]]$Data, [byte[]]$Signature) {
 if (-not (Test-Admin)) {
     if ($PSCommandPath) {
         Write-Host '[i] Installing into Program Files needs administrator rights; asking Windows (UAC)...'
-        $argList = @('-NoProfile', '-File', "`"$PSCommandPath`"")
+        # Every choice is passed on: the elevated process does not inherit
+        # this session's parameters (an explicit beta or test location).
+        $argList = @('-NoProfile', '-File', (ConvertTo-Argument $PSCommandPath))
+        if ($Version) { $argList += @('-Version', (ConvertTo-Argument $Version)) }
+        if ($ReleaseBase) { $argList += @('-ReleaseBase', (ConvertTo-Argument $ReleaseBase)) }
         if ($UpdateOnly) { $argList += '-UpdateOnly' }
-        if ($InstallArgs) { $argList += $InstallArgs }
+        foreach ($a in @($InstallArgs)) { if ($null -ne $a) { $argList += (ConvertTo-Argument $a) } }
         $p = Start-Process -FilePath (Get-Process -Id $PID).Path -Verb RunAs -ArgumentList $argList -Wait -PassThru
         exit $p.ExitCode
     }
@@ -114,6 +147,7 @@ switch ($arch) {
     default { Fail "unsupported architecture $arch (64-bit Windows on x64 or ARM64 is required)" }
 }
 
+if ($Version) { $Version = $Version.TrimStart('v') }
 if (-not $ReleaseBase) {
     if ($Version) { $ReleaseBase = "https://github.com/$Repo/releases/download/v$Version" }
     else { $ReleaseBase = "https://github.com/$Repo/releases/latest/download" }
@@ -141,7 +175,15 @@ try {
     $manifest = [Text.Encoding]::UTF8.GetString($data) | ConvertFrom-Json
     if ($manifest.schema -ne 1 -or $manifest.product -ne 'local-https') { Fail 'unexpected manifest' }
     $rel = [string]$manifest.version
-    if ((Compare-Version $rel $MinVersion) -lt 0) { Fail "release $rel is older than $MinVersion, the oldest this installer accepts" }
+    # The signed version must be the one asked for; without a request only a
+    # stable release is accepted, so nobody is moved to a pre-release.
+    if ($Version) {
+        if ($rel -ne $Version) { Fail "the signed manifest is for release $rel, not the requested $Version. Nothing was installed." }
+    } elseif ($rel -like '*-*') {
+        Fail "release $rel is a pre-release; install it only by choosing it explicitly (-Version $rel or LOCAL_HTTPS_VERSION). Nothing was installed."
+    }
+    # "$MinVersion-0" is the lowest pre-release of $MinVersion (its betas are accepted).
+    if ((Compare-Version $rel "$MinVersion-0") -lt 0) { Fail "release $rel is older than $MinVersion, the oldest this installer accepts" }
     $asset = $manifest.assets | Where-Object { $_.os -eq 'windows' -and $_.arch -eq $arch } | Select-Object -First 1
     if (-not $asset) { Fail "release $rel has no build for windows/$arch" }
     if ($asset.name -ne "local-https-windows-$arch.exe" -or $asset.sha256 -notmatch '^[0-9a-f]{64}$') { Fail 'the manifest entry is malformed' }
@@ -161,16 +203,40 @@ try {
     Write-Host "[ok] $($asset.name) matches the signed manifest (size and SHA-256)"
 
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $new = "$exe.new"
-    Copy-Item -Force $bin $new
-    if (Test-Path $exe) {
-        # A running local-https.exe cannot be overwritten but can be renamed.
-        Move-Item -Force $exe "$exe.old"
+    # A correctly signed binary may still not run here: check it where it
+    # will run before it replaces anything.
+    $cand = Join-Path $dir 'local-https.new.exe'
+    Remove-Item -Force $cand -ErrorAction SilentlyContinue
+    Copy-Item -Force $bin $cand
+    $newVer = ''
+    try { $newVer = ((& $cand --version 2>$null) -split ' ')[-1] } catch { $newVer = '' }
+    if ($newVer -ne $rel) {
+        Remove-Item -Force $cand -ErrorAction SilentlyContinue
+        Fail "the new binary does not run on this system (it reports '$newVer', expected $rel). The installed version was not changed."
     }
-    Move-Item -Force $new $exe
-    Remove-Item -Force "$exe.old" -ErrorAction SilentlyContinue
-    $installed = ((& $exe --version) -split ' ')[-1]
-    if ($installed -ne $rel) { Fail "the installed binary reports $installed, expected $rel" }
+    $bak = "$exe.bak"
+    $hadOld = Test-Path $exe
+    if ($hadOld) {
+        # Kept until the next successful renewal, and put back if the swap
+        # fails. A running local-https.exe cannot be overwritten but can be
+        # renamed.
+        Remove-Item -Force $bak -ErrorAction SilentlyContinue
+        Move-Item -Force $exe $bak
+    }
+    $installed = ''
+    try {
+        Move-Item -Force $cand $exe
+        $installed = ((& $exe --version 2>$null) -split ' ')[-1]
+    } catch { $installed = '' }
+    if ($installed -ne $rel) {
+        Remove-Item -Force $exe -ErrorAction SilentlyContinue
+        if ($hadOld) {
+            Move-Item -Force $bak $exe
+            Fail "the installed binary reports '$installed', expected $rel; the previous version was restored"
+        }
+        Fail "the installed binary reports '$installed', expected $rel; it was removed"
+    }
+    if ($hadOld) { Write-Host "[i] The previous binary is kept as $bak until the next successful renewal" }
 
     $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     if (-not (($path -split ';') -contains $dir)) {

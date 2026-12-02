@@ -36,7 +36,12 @@ sudo env PATH="$NOSSL" LOCAL_HTTPS_RELEASE_BASE="$URL/newer" LOCAL_HTTPS_HELPER_
   "$NOSSL/sh" "$FIX/install.sh" | tee /tmp/out
 grep -q "verified with lh-verify" /tmp/out || fail "lh-verify was not used"
 [ "$(/usr/local/bin/local-https --version | awk '{print $NF}')" = 2.0.1 ] || fail "2.0.1 not installed"
+[ "$(/usr/local/bin/local-https.bak --version | awk '{print $NF}')" = 2.0.0 ] || fail "the previous binary must be kept as local-https.bak"
+if sudo env PATH="$SYS" LOCAL_HTTPS_RELEASE_BASE="$URL/broken" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh" >/tmp/out 2>&1; then fail "a binary that does not run was installed"; fi
+grep -q "does not run on this system" /tmp/out || { cat /tmp/out; fail "wrong refusal"; }
+[ "$(/usr/local/bin/local-https --version | awk '{print $NF}')" = 2.0.1 ] || fail "a refused binary replaced 2.0.1"
 if sudo env PATH="$NOSSL" LOCAL_HTTPS_RELEASE_BASE="$URL/newer" LOCAL_HTTPS_HELPER_BASE="$URL/badhelpers" LOCAL_HTTPS_UPDATE_ONLY=1 \
   "$NOSSL/sh" "$FIX/install.sh" >/tmp/out 2>&1; then fail "tampered helper accepted"; fi
 grep -q "does not match its pinned SHA-256" /tmp/out || { cat /tmp/out; fail "wrong refusal"; }
+sh "$(dirname "$0")/version-order.sh" "$FIX/install.sh"
 echo "PASS: install.sh on macOS"

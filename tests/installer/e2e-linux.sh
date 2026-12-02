@@ -40,6 +40,21 @@ expect_fail() { # expect_fail "message" command...
 }
 installed() { /usr/local/sbin/local-https --version | awk '{print $NF}'; }
 out() { "$@" >/tmp/out 2>&1; }
+# instv VERSION SHELL BASE: like inst, with LOCAL_HTTPS_VERSION=VERSION.
+instv() {
+  sudo env LOCAL_HTTPS_VERSION="$1" LOCAL_HTTPS_RELEASE_BASE="$URL/$3" LOCAL_HTTPS_HELPER_BASE="$URL/helpers" LOCAL_HTTPS_UPDATE_ONLY=1     "$2" "$FIX/install.sh" >/tmp/out 2>&1
+}
+
+step "Pre-releases only when chosen explicitly; beta.10 is newer than beta.2 (R2-01, R2-02, R20-01)"
+expect_fail "is a pre-release" inst sh beta2
+[ ! -e /usr/local/sbin/local-https ] || fail "a refused pre-release was installed"
+expect_fail "not the requested 2.0.0-beta.3" instv 2.0.0-beta.3 sh beta2
+instv 2.0.0-beta.2 sh beta2 || { cat /tmp/out; fail "explicit beta.2 failed"; }
+[ "$(installed)" = 2.0.0-beta.2 ] || fail "beta.2 not installed"
+instv v2.0.0-beta.10 sh beta10 || { cat /tmp/out; fail "beta.10 must be accepted over beta.2"; }
+[ "$(installed)" = 2.0.0-beta.10 ] || fail "beta.10 not installed"
+expect_fail "Downgrades are refused" instv 2.0.0-beta.2 sh beta2
+[ "$(installed)" = 2.0.0-beta.10 ] || fail "downgraded to beta.2"
 
 step "OpenSSL path with dash (/bin/sh)"
 inst sh good || { cat /tmp/out; fail "install failed"; }
@@ -57,6 +72,8 @@ expect_fail "signature is NOT valid" inst sh badmanifest
 expect_fail "signature is NOT valid" inst sh badsigfile
 expect_fail "does not match the SHA-256 in the signed manifest" inst sh badbin
 expect_fail "older than 2.0.0" inst sh old
+expect_fail "does not run on this system" inst sh broken
+[ ! -e /usr/local/sbin/local-https.new ] || fail "a refused binary was left behind"
 [ "$(sha256sum /usr/local/sbin/local-https)" = "$before" ] || fail "a refused installation changed the binary"
 expect_fail "must use https" out sudo env LOCAL_HTTPS_RELEASE_BASE=http://example.com LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh"
 expect_fail "no trusted release keys" out sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/good" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.nokeys.sh"
@@ -67,6 +84,7 @@ expect_fail 'no trusted release keys\|signature is NOT valid' out sudo env LOCAL
 step "No downgrade of an installed newer version"
 inst sh newer || { cat /tmp/out; fail "install 2.0.1 failed"; }
 [ "$(installed)" = 2.0.1 ] || fail "2.0.1 not installed"
+[ "$(/usr/local/sbin/local-https.bak --version | awk '{print $NF}')" = 2.0.0 ] || fail "the previous binary must be kept as local-https.bak"
 expect_fail "Downgrades are refused" inst sh good
 [ "$(installed)" = 2.0.1 ] || fail "downgraded"
 
@@ -87,6 +105,7 @@ alpine good helpers || { cat /tmp/out; fail "Alpine install failed"; }
 cat /tmp/out
 grep -q "verified with lh-verify" /tmp/out || fail "lh-verify was not used"
 grep -q "local-https 2.0.0" /tmp/out || fail "the installed binary does not run on Alpine"
+docker run --rm -v "$REPO:/repo:ro" "$ALPINE" sh /repo/tests/installer/version-order.sh /repo/install.sh || fail "version ordering with BusyBox awk"
 expect_fail "does not match its pinned SHA-256" alpine good badhelpers
 expect_fail "signature is NOT valid (checked with lh-verify)" alpine badsig helpers
 expect_fail "signature is NOT valid (checked with lh-verify)" alpine badmanifest helpers
@@ -119,9 +138,14 @@ cat /tmp/out
 [ -f /usr/local/sbin/local-https.bak ] || fail "the previous binary must be kept until the next run"
 upd newer --yes || fail "second --update failed"
 grep -q "up to date" /tmp/out || { cat /tmp/out; fail "expected up to date"; }
-[ ! -e /usr/local/sbin/local-https.bak ] || fail "the backup must be removed by the next healthy run"
+upd newer --check || fail "--update --check failed"
+# R17-06: kept until a successful renewal, not removed by --update or --check.
+[ -e /usr/local/sbin/local-https.bak ] || fail "the backup must be kept until a successful renewal"
 
 step "Full installation (non-interactive, arguments passed to --install)"
 sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/newer" LOCAL_HTTPS_NONINTERACTIVE=1 sh "$FIX/install.sh" --domain test.home.arpa --yes </dev/null >/tmp/out 2>&1 || { cat /tmp/out; fail "full installation failed"; }
 grep -q '"domain": "test.home.arpa"' /etc/local-https/config.json 2>/dev/null || sudo grep -q '"domain": "test.home.arpa"' /etc/local-https/config.json || fail "--install did not run with the arguments"
+[ -e /usr/local/sbin/local-https.bak ] || fail "the installer must keep the previous binary"
+sudo /usr/local/sbin/local-https --renew </dev/null >/tmp/out 2>&1 || { cat /tmp/out; fail "renewal after installation failed"; }
+[ ! -e /usr/local/sbin/local-https.bak ] || fail "a successful renewal must remove the previous binary"
 echo "PASS: install.sh"
