@@ -15,27 +15,40 @@ Generate both on a trusted, preferably offline, machine. Store each encrypted
 private key on its own removable medium, and each passphrase in your password
 manager.
 
+The output folder must exist; existing files are never overwritten.
+
 ```
 go run ./tools/releasesign keygen -name primary -out /media/usb-a/local-https-keys
 go run ./tools/releasesign keygen -name backup  -out /media/usb-b/local-https-keys
 ```
 
-Each command asks for a passphrase of at least 16 characters, twice. It writes
-`<name>.key.age` (the private key, age-encrypted, mode 0600) and
-`<name>.pub.pem`, and checks that the encrypted file opens before reporting
-success.
+On Windows (PowerShell), with the two drives as `E:` and `F:`:
+
+```
+New-Item -ItemType Directory E:\local-https-keys, F:\local-https-keys
+go run ./tools/releasesign keygen -name primary -out E:\local-https-keys
+go run ./tools/releasesign keygen -name backup  -out F:\local-https-keys
+```
+
+Each command asks for a passphrase of at least 16 characters, twice, without
+showing it. Use a different passphrase for each key. It writes
+`<name>.key.age` (the private key, age-encrypted) and `<name>.pub.pem`, checks
+that the encrypted file opens, and prints the key ID.
 - `primary` signs every release.
 - `backup` is used only to rotate keys if `primary` is lost or exposed.
 
 Commit the two **public** keys and put them into the installers:
 
 ```
-cp /media/usb-a/local-https-keys/primary.pub.pem internal/release/keys/primary.pem
-cp /media/usb-b/local-https-keys/backup.pub.pem  internal/release/keys/backup.pem
+cp /media/usb-a/local-https-keys/primary.pub.pem internal/release/keys/
+cp /media/usb-b/local-https-keys/backup.pub.pem  internal/release/keys/
 go run ./tools/releasesign embed      # updates install.sh and install.ps1
 git add internal/release/keys install.sh install.ps1
 git commit -m "release: trust the primary and backup release keys"
 ```
+
+The installer tests do not depend on these keys: they use throwaway keys and
+installer copies with no keys.
 
 Publish the key IDs (printed by `keygen`) in the README, so users can check
 them by hand. CI fails if the installers and `internal/release/keys` disagree

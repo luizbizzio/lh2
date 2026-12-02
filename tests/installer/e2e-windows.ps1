@@ -48,8 +48,12 @@ try {
         Check ($r.Code -eq 0 -and (Installed) -eq '2.0.1') "$shell upgrades to 2.0.1" $r
         $r = Invoke-Installer $shell "$Fix\install.ps1" 'good'
         Check ($r.Code -ne 0 -and $r.Out -match 'Downgrades are refused' -and (Installed) -eq '2.0.1') "$shell refuses a downgrade" $r
+        $r = Invoke-Installer $shell "$Fix\install.nokeys.ps1" 'good'
+        Check ($r.Code -ne 0 -and $r.Out -match 'no trusted release keys') "$shell installer without keys installs nothing" $r
+        # The repository's copy (real release keys, or none yet) never
+        # accepts a release signed with the throwaway test key.
         $r = Invoke-Installer $shell "$PSScriptRoot\..\..\install.ps1" 'good'
-        Check ($r.Code -ne 0 -and $r.Out -match 'no trusted release keys') "$shell repository copy without keys installs nothing" $r
+        Check ($r.Code -ne 0 -and $r.Out -match 'no trusted release keys|signature is NOT valid') "$shell repository copy refuses a test-signed release" $r
     }
     Write-Host '=== --update (replaces the running executable)'
     Remove-Item -Force $exe

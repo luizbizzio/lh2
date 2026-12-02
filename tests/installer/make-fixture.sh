@@ -83,6 +83,12 @@ cp "$REPO/install.sh" "$REPO/install.ps1" "$T/"
 (cd "$REPO" && "${RS[@]}" embed -root "$T" >/dev/null)
 (cd "$REPO" && "${RS[@]}" pins -dir "$OUT/helpers" -write "$T/install.sh" >/dev/null)
 cp "$T/install.sh" "$T/install.ps1" "$OUT/"
-cp "$REPO/install.sh" "$OUT/install.nokeys.sh"
+# Installers that trust no key at all (the repository's copies may hold the
+# real release keys).
+rm -f "$T/internal/release/keys"/*.pem
+cp "$REPO/install.sh" "$REPO/install.ps1" "$T/"
+(cd "$REPO" && "${RS[@]}" embed -root "$T" >/dev/null)
+cp "$T/install.sh" "$OUT/install.nokeys.sh"
+cp "$T/install.ps1" "$OUT/install.nokeys.ps1"
 rm -rf "$T"
 echo "fixture ready in $OUT"

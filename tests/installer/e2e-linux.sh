@@ -14,6 +14,7 @@
 set -euo pipefail
 [ "${LOCAL_HTTPS_DISPOSABLE_VM:-}" = 1 ] || { echo "refusing to run outside a disposable CI VM" >&2; exit 2; }
 FIX=${1:?fixture directory from make-fixture.sh}
+REPO=$(cd "$(dirname "$0")/../.." && pwd)
 PORT=8765
 URL=http://127.0.0.1:$PORT
 ALPINE=alpine:3.22
@@ -57,6 +58,9 @@ expect_fail "older than 2.0.0" inst sh old
 [ "$(sha256sum /usr/local/sbin/local-https)" = "$before" ] || fail "a refused installation changed the binary"
 expect_fail "must use https" out sudo env LOCAL_HTTPS_RELEASE_BASE=http://example.com LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.sh"
 expect_fail "no trusted release keys" out sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/good" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$FIX/install.nokeys.sh"
+# The repository's copy (real release keys, or none yet) never accepts a
+# release signed with the throwaway test key.
+expect_fail 'no trusted release keys\|signature is NOT valid' out sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/good" LOCAL_HTTPS_UPDATE_ONLY=1 sh "$REPO/install.sh"
 
 step "No downgrade of an installed newer version"
 inst sh newer || { cat /tmp/out; fail "install 2.0.1 failed"; }
@@ -92,7 +96,9 @@ expect_fail "does not match the signed manifest" upd badnewer --yes
 expect_fail "needs confirmation" upd newer
 upd old --yes || { cat /tmp/out; fail "an older release must be reported, not installed"; }
 grep -q "up to date" /tmp/out || { cat /tmp/out; fail "an older release must not be offered"; }
-expect_fail "no trusted release keys" out sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/newer" /usr/local/sbin/local-https --update --yes
+# Without the test key, the binary trusts only its built-in keys (the real
+# release keys, or none yet): the test-signed release is refused.
+expect_fail 'no trusted release keys\|not valid for any trusted key' out sudo env LOCAL_HTTPS_RELEASE_BASE="$URL/newer" /usr/local/sbin/local-https --update --yes
 [ "$(sha256sum /usr/local/sbin/local-https)" = "$before" ] || fail "a refused update changed the binary"
 upd newer --yes || { cat /tmp/out; fail "update to 2.0.1 failed"; }
 cat /tmp/out
