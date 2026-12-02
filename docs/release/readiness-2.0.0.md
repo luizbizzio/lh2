@@ -70,6 +70,6 @@ deploy. The original repository has not been changed.
 
 | What | Where |
 |---|---|
-| CI (lint, vet, staticcheck, govulncheck, tests on Linux, Windows, macOS and arm64, race, cross-compile, website) | see the latest run on main |
-| Integration (21 jobs on disposable VMs) | see the latest run on main |
+| CI, 17 jobs green: lint, vet, staticcheck, govulncheck; tests on Linux, Windows, macOS, Linux arm64 and Windows arm64; race; cross-compile; website in three engines | run 46748830823 (commit `d51bb4a`) |
+| Integration, 21 jobs green on disposable VMs: Pi-hole 6 (both modes, DNS record), Pi-hole FTL stable and development, Lighttpd, Technitium, AdGuard Home, Nginx, v1.1.2 migrations (Pi-hole 6, Lighttpd), v1.1.2's own `--update`, installers (Linux, macOS, Windows), launchd, Task Scheduler, root and ACL modes, resources, Docker (multi-architecture), browsers (Linux, Windows, macOS) | run 46748830753 (commit `d51bb4a`) |
 | Development record and earlier evidence | [PROGRESS.md](../dev/PROGRESS.md) |

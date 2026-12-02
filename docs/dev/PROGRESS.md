@@ -181,6 +181,11 @@ Format: date, where (local Windows / CI run URL), what ran, result.
   - real AdGuard Home v1.0.0: API configuration with at most 0.2 s of DNS interruption, two forced renewals served without a restart (same MainPID), no-op renewal, doctor, purge warning;
   - real Nginx 1.24.0 (Ubuntu): the installation leaves the loaded configuration unchanged; renewal is a graceful reload (same master PID); with a broken configuration the renewal fails with the `nginx -t` error, the files are restored and the old certificate stays served; purge is refused while the snippet is included;
   - real Pi-hole 6: `--dns-record` adds a record next to an existing one (both answered by `dig`), FTL is not restarted, a second run changes nothing, a conflicting address is refused.
+- 2026-12-02, Phase 5 regression: CI run 46748830823 (17 jobs, including unit and race tests on `ubuntu-24.04-arm` and unit tests on `windows-11-arm`) and integration run 46748830753 (21 jobs) green at `d51bb4a`:
+  - v1.1.2's own `--update` read this repository's `local-https.sh` (VERSION 2.0.0) and ran this repository's `install.sh`, which verified the test-signed manifest with OpenSSL 3.0.13 and installed 2.0.0; v1's timer then ran 2.0, which adopted the installation with the same Root CA; 2.0's updater reports the release as current;
+  - the multi-architecture Docker build produced static binaries for x86-64, aarch64, ARMv7 and ARMv6;
+  - `--dns-record` without `--ip` chose the runner's real address (10.1.0.32), not the Docker bridge.
+  - An earlier run stalled for over 20 minutes in the Technitium installer (external download); integration jobs now have a 30-minute limit.
 - 2026-12-01, CI findings fixed on the way: `go run staticcheck` with GOOS=js built staticcheck for WebAssembly; Playwright's `request.allHeaders()` never resolved in WebKit for some requests (now bounded); WebKit did not report `load` for a second page in one context; apt stalled while installing browser packages on the runner (the job now uses the official image); a `| grep -q` under pipefail (SIGPIPE).
 
 ## How to resume
